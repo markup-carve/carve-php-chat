@@ -63,6 +63,16 @@ final class ChatRenderer implements OutputWriter
     private array $includeSites = [];
 
     /**
+     * @var array<string, \MarkupCarve\Carve\Node>
+     */
+    private array $snippets = [];
+
+    /**
+     * @var array<string, true>
+     */
+    private array $activeSnippets = [];
+
+    /**
      * @var array
      */
     /**
@@ -111,6 +121,8 @@ final class ChatRenderer implements OutputWriter
         $this->rangeMode = $this->flavor->output() === OutputMode::Ranges;
         $this->positions = [];
         $this->includeSites = [];
+        $this->snippets = $this->activeSnippets = [];
+        $this->collectSnippets($document);
         $this->indexPositions($document, json_decode(Carve::encodeTree($document), true), $sourceFile);
         $text = $this->renderNode($document);
         if ($this->appendix !== []) {
@@ -154,6 +166,12 @@ final class ChatRenderer implements OutputWriter
         if ($type === 'document' || $type === 'include') {
             return $this->children($node);
         }
+        if ($type === 'snippet_definition') {
+            return '';
+        }
+        if ($type === 'snippet_use') {
+            return $this->snippetUse($node);
+        }
         if ($type === 'inline_extension') {
             $key = $type . ':' . ($node->f['name'] ?? '');
             $content = $this->children($node);
@@ -187,6 +205,7 @@ final class ChatRenderer implements OutputWriter
             'thematic_break' => "---\n\n",
             'div', 'admonition', 'directive' => $this->div($node),
             'block_extension' => $this->extension($node),
+            'leaf_extension' => $this->children($node) . "\n\n",
             'table' => $this->table($node),
             'line_block' => $this->lineBlock($node),
             'footnote' => '[' . $this->escapeText((string)($node->f['key'] ?? '')) . ']: ' . trim($this->children($node)) . "\n",
@@ -245,8 +264,45 @@ final class ChatRenderer implements OutputWriter
             'code_block', 'code', 'math', 'raw_inline', 'raw_text', 'citation_group' => $this->escapeText($this->value($node)),
             'table_head', 'table_body', 'table_foot', 'cell_paragraph', 'table_cell', 'table_row', 'list_item' => $this->children($node),
             'block_extension' => $this->extension($node),
+            'leaf_extension' => $this->children($node) . "\n\n",
             default => $this->children($node),
         };
+    }
+
+    /**
+     * C2-N-090: the first top-level definition of a name wins; definitions stand outside every container.
+     */
+    private function collectSnippets(Node $node): void
+    {
+        foreach ($node->children ?? [] as $child) {
+            if ($child->type === 'snippet_definition') {
+                $this->snippets[(string)($child->f['name'] ?? '')] ??= $child;
+            } elseif ($child->type === 'include') {
+                $this->collectSnippets($child);
+            }
+        }
+    }
+
+    /**
+     * An unknown or recursive use stays the literal directive, as the HTML render keeps it.
+     */
+    private function snippetUse(Node $node): string
+    {
+        $name = (string)($node->f['name'] ?? '');
+        $block = ($node->f['mode'] ?? 'inline') === 'block';
+        $definition = $this->snippets[$name] ?? null;
+        if ($definition === null || isset($this->activeSnippets[$name])) {
+            $content = $this->escapeText('{{ $' . $name . ' }}');
+        } else {
+            $this->activeSnippets[$name] = true;
+            try {
+                $content = $this->children($definition);
+            } finally {
+                unset($this->activeSnippets[$name]);
+            }
+        }
+
+        return $block ? $content . "\n\n" : $content;
     }
 
     private function inlineFallback(Node $node): string

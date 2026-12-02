@@ -21,6 +21,32 @@ final class ChatRendererTest extends TestCase
         self::assertSame(512, ChatPreviewRenderer::MAX_RENDER_DEPTH);
     }
 
+    public function testSnippetUsesRenderTheirDefinition(): void
+    {
+        $document = Carve::parse(
+            '{$ver}: *0.2.0*' . "\n\n"
+            . '{$a}: x {{ $b }}' . "\n\n"
+            . '{$b}: y {{ $a }}' . "\n\n"
+            . 'Install {{ $ver }} now.' . "\n\n"
+            . '{{ $ver }}' . "\n\n"
+            . 'Loop {{ $a }} and {{ $nope }}.' . "\n",
+        );
+
+        self::assertSame(
+            'Install *0.2.0* now.' . "\n\n" . '*0.2.0*' . "\n\n" . 'Loop x y {{ $a }} and {{ $nope }}.' . "\n",
+            (new ChatRenderer((new FlavorRegistry())->get('whatsapp')))->render($document),
+        );
+    }
+
+    public function testLeafExtensionLineIsItsOwnBlock(): void
+    {
+        $document = Carve::parse('::youtube[dQw4w9WgXcQ]{title=T}' . "\n\nNext paragraph.\n");
+        $result = (new ChatRenderer((new FlavorRegistry())->get('slack')))->renderResult($document);
+
+        self::assertSame("dQw4w9WgXcQ\n\nNext paragraph.\n", $result->text);
+        self::assertSame(['leaf_extension'], array_map(static fn ($loss): string => $loss->nodeType, $result->losses));
+    }
+
     public function testPerFlavorRendering(): void
     {
         $document = $this->richDocument();
