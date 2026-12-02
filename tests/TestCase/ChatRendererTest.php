@@ -81,6 +81,38 @@ final class ChatRendererTest extends TestCase
         self::assertStringContainsString('{{ $a', $text);
     }
 
+    public function testDoublingLongSnippetTextStaysWithinTheTextBudget(): void
+    {
+        $source = '{$a0}: ' . str_repeat('x', 12000) . "\n\n";
+        for ($i = 1; $i <= 10; $i++) {
+            $source .= '{$a' . $i . '}: {{ $a' . ($i - 1) . ' }}{{ $a' . ($i - 1) . ' }}' . "\n\n";
+        }
+        $source .= 'Use {{ $a10 }}.' . "\n";
+
+        $text = (new ChatRenderer((new FlavorRegistry())->get('whatsapp')))->render(Carve::parse($source));
+
+        self::assertLessThan(1100000, strlen($text));
+        self::assertStringContainsString('{{ $a0 }}', $text);
+    }
+
+    public function testSnippetFromAnIncludeUsesThatFilesReference(): void
+    {
+        $document = Carve::parse("[ref]: https://main.example\n\n{{ part.crv }}\n\n" . 'Use {{ $x }}.' . "\n", [
+
+            'includes' => [
+                'resolver' => static fn (array $request): array => [
+                    'text' => '{$x}: [label][ref]' . "\n\n[ref]: https://part.example\n",
+                    'id' => $request['path'],
+                ],
+            ],
+        ]);
+
+        self::assertStringContainsString(
+            'Use <https://part.example|label>.',
+            (new ChatRenderer((new FlavorRegistry())->get('slack')))->render($document),
+        );
+    }
+
     public function testReferenceLinkInsideASnippetResolves(): void
     {
         $document = Carve::parse('{$x}: [label][ref]' . "\n\n" . 'Use {{ $x }}.' . "\n\n[ref]: https://example.com\n");

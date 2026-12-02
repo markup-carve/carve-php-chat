@@ -64,7 +64,9 @@ final class ChatRenderer implements OutputWriter
     private array $includeSites = [];
 
     /**
-     * @var array<string, \MarkupCarve\Carve\Node>
+     * Each definition with its include scope chain, innermost first.
+     *
+     * @var array<string, array{\MarkupCarve\Carve\Node, array<int>}>
      */
     private array $snippets = [];
 
@@ -73,12 +75,23 @@ final class ChatRenderer implements OutputWriter
      */
     private array $activeSnippets = [];
 
+    /**
+     * The include scope chain of the snippet being expanded.
+     *
+     * @var array<int>
+     */
+    private array $snippetScope = [];
+
     private int $snippetNodes = 0;
 
+    private int $snippetBytes = 0;
+
+    private int $snippetByteBudget = 0;
+
     /**
-     * Link reference definitions by key, for references a snippet copies unresolved.
+     * Link reference definitions by include scope and key, for references a snippet copies unresolved.
      *
-     * @var array<string, \MarkupCarve\Carve\Node>
+     * @var array<int, array<string, \MarkupCarve\Carve\Node>>
      */
     private array $references = [];
 
@@ -131,9 +144,11 @@ final class ChatRenderer implements OutputWriter
         $this->rangeMode = $this->flavor->output() === OutputMode::Ranges;
         $this->positions = [];
         $this->includeSites = [];
-        $this->snippets = $this->activeSnippets = $this->references = [];
-        $this->snippetNodes = 0;
-        $this->collectSnippets($document->children ?? []);
+        $this->snippets = $this->activeSnippets = $this->references = $this->snippetScope = [];
+        $this->snippetNodes = $this->snippetBytes = 0;
+        $sourceBytes = $document->f['srcByteLength'] ?? 0;
+        $this->snippetByteBudget = max(self::SNIPPET_TEXT_BYTES, (is_int($sourceBytes) ? $sourceBytes : 0) * 8);
+        $this->collectSnippets($document->children ?? [], [0]);
         $this->indexPositions($document, json_decode(Carve::encodeTree($document), true), $sourceFile);
         $text = $this->renderNode($document);
         if ($this->appendix !== []) {
@@ -281,6 +296,13 @@ final class ChatRenderer implements OutputWriter
     }
 
     /**
+     * C2-H-201: the floor of the derived-text budget, as `Expander::budgetOf()` sets it.
+     *
+     * @var int
+     */
+    private const SNIPPET_TEXT_BYTES = 1000000;
+
+    /**
      * The nodes no include stands inside, as carve-php's snippet registry skips them.
      *
      * @var array<string, true>
@@ -305,16 +327,17 @@ final class ChatRenderer implements OutputWriter
      * C2-N-090: the first definition of a name in document order wins, also from an include inside a container.
      *
      * @param array<mixed> $list Nodes, or slot arrays of nodes.
+     * @param array<int> $scope The include scope chain, innermost first; 0 is the document.
      * @param int $depth
      */
-    private function collectSnippets(array $list, int $depth = 0): void
+    private function collectSnippets(array $list, array $scope, int $depth = 0): void
     {
         if ($depth >= self::MAX_RENDER_DEPTH) {
             return;
         }
         foreach ($list as $item) {
             if (is_array($item)) {
-                $this->collectSnippets($item, $depth + 1);
+                $this->collectSnippets($item, $scope, $depth + 1);
 
                 continue;
             }
@@ -322,40 +345,47 @@ final class ChatRenderer implements OutputWriter
                 continue;
             }
             if ($item->type === 'snippet_definition') {
-                $this->snippets[(string)($item->f['name'] ?? '')] ??= $item;
+                $this->snippets[(string)($item->f['name'] ?? '')] ??= [$item, $scope];
             } elseif ($item->type === 'link_reference_definition') {
-                $this->references[(string)($item->f['key'] ?? '')] ??= $item;
+                $this->references[$scope[0]][(string)($item->f['key'] ?? '')] ??= $item;
             } elseif (!isset(self::HOLDS_NO_SNIPPET[$item->type])) {
-                $this->collectSnippets([$item->children ?? [], ...array_values($item->f)], $depth + 1);
+                $inner = $item->type === 'include' ? [spl_object_id($item), ...$scope] : $scope;
+                $this->collectSnippets([$item->children ?? [], ...array_values($item->f)], $inner, $depth + 1);
             }
         }
     }
 
     /**
      * An unknown or recursive use stays the literal directive, as the HTML render keeps it, and so does a use past
-     * the core expansion limits (C2-N-093): the nesting depth and the number of copied nodes.
+     * the core expansion limits (C2-N-093, C2-H-201): the nesting depth, the copied nodes and the copied text.
      */
     private function snippetUse(Node $node): string
     {
         $name = (string)($node->f['name'] ?? '');
         $block = ($node->f['mode'] ?? 'inline') === 'block';
-        $definition = $this->snippets[$name] ?? null;
+        [$definition, $scope] = $this->snippets[$name] ?? [null, []];
         if ($definition !== null && !isset($this->activeSnippets[$name])) {
-            $this->snippetNodes += $this->countNodes($definition->children ?? []);
+            [$nodes, $bytes] = $this->measure($definition->children ?? []);
+            $this->snippetNodes += $nodes;
+            $this->snippetBytes += $bytes;
         }
         if (
             $definition === null
             || isset($this->activeSnippets[$name])
             || count($this->activeSnippets) >= SnippetExpander::DEPTH
             || $this->snippetNodes > SnippetExpander::NODES
+            || $this->snippetBytes > $this->snippetByteBudget
         ) {
             $content = $this->escapeText('{{ $' . $name . ' }}');
         } else {
             $this->activeSnippets[$name] = true;
+            $outerScope = $this->snippetScope;
+            $this->snippetScope = $scope;
             try {
                 $content = $this->children($definition);
             } finally {
                 unset($this->activeSnippets[$name]);
+                $this->snippetScope = $outerScope;
             }
         }
 
@@ -363,18 +393,25 @@ final class ChatRenderer implements OutputWriter
     }
 
     /**
+     * The node count and the UTF-8 bytes of the values below `$nodes`.
+     *
      * @param array<mixed> $nodes
+     *
+     * @return array{int, int}
      */
-    private function countNodes(array $nodes): int
+    private function measure(array $nodes): array
     {
-        $count = 0;
+        $count = $bytes = 0;
         foreach ($nodes as $node) {
             if ($node instanceof Node) {
-                $count += 1 + $this->countNodes($node->children ?? []);
+                [$innerCount, $innerBytes] = $this->measure($node->children ?? []);
+                $value = $node->f['value'] ?? null;
+                $count += 1 + $innerCount;
+                $bytes += (is_string($value) ? strlen($value) : 0) + $innerBytes;
             }
         }
 
-        return $count;
+        return [$count, $bytes];
     }
 
     /**
@@ -384,8 +421,16 @@ final class ChatRenderer implements OutputWriter
     {
         $value = $node->f[$field] ?? null;
         if ($value === null && $this->activeSnippets !== [] && ($node->f['namespace'] ?? '') === 'link') {
-            $definition = $this->references[(string)($node->f['key'] ?? '')] ?? null;
-            $value = $definition?->f[$field === 'src' ? 'href' : $field] ?? null;
+            // C2-N-054: a reference reaches the definitions of its own file, else of the nearest including file.
+            $key = (string)($node->f['key'] ?? '');
+            foreach ($this->snippetScope as $scope) {
+                $definition = $this->references[$scope][$key] ?? null;
+                if ($definition !== null) {
+                    $value = $definition->f[$field === 'src' ? 'href' : $field] ?? null;
+
+                    break;
+                }
+            }
         }
 
         return is_string($value) ? $value : '';
