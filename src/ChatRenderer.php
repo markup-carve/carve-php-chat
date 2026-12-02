@@ -462,9 +462,14 @@ final class ChatRenderer implements OutputWriter
      */
     private function linkField(Node $node, string $field): string
     {
-        $value = $node->f[$field] ?? null;
+        // A resolved reference carries the title of its definition as `tooltip`.
+        $value = $node->f[$field] ?? ($field === 'title' ? $node->f['tooltip'] ?? null : null);
         if ($value === null && $this->activeSnippets !== []) {
-            $value = $this->reference($node, $this->snippetScope)?->f[$field === 'src' ? 'href' : $field] ?? null;
+            $value = $this->reference($node, $this->snippetScope)?->f[match ($field) {
+                'src' => 'href',
+                'title' => 'tooltip',
+                default => $field,
+            }] ?? null;
         }
 
         return is_string($value) ? $value : '';
@@ -850,7 +855,7 @@ final class ChatRenderer implements OutputWriter
             '{content}' => $content,
             '{url}' => $this->flavor->escaper()->escapeVerbatim($this->stripControls($url)),
             '{alt}' => $this->escapeText($alt),
-            '{title}' => $this->escapeText((string)($node->f['title'] ?? '')),
+            '{title}' => $this->escapeText($this->linkField($node, 'title')),
             '{hashes}' => $hashes,
         ]);
     }

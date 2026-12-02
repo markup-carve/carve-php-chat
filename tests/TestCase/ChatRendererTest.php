@@ -133,6 +133,16 @@ final class ChatRendererTest extends TestCase
         self::assertLessThan(1100000, strlen($text));
     }
 
+    public function testResolvedReferenceKeepsItsDefinitionTitle(): void
+    {
+        $document = Carve::parse('{$x}: [label][r]' . "\n\n" . 'Use {{ $x }} and [l][r].' . "\n\n" . '[r]: https://x.example "Title"' . "\n");
+
+        self::assertSame(
+            'Use [label](https://x.example "Title") and [l](https://x.example "Title").' . "\n",
+            (new ChatRenderer((new FlavorRegistry())->get('discord-bot')))->render($document),
+        );
+    }
+
     public function testReferenceLinkInsideASnippetResolves(): void
     {
         $document = Carve::parse('{$x}: [label][ref]' . "\n\n" . 'Use {{ $x }}.' . "\n\n[ref]: https://example.com\n");
