@@ -304,6 +304,13 @@ final class ChatRenderer implements OutputWriter
     private const SNIPPET_TEXT_BYTES = 1000000;
 
     /**
+     * The node fields a copy writes into the message, which the text budget counts.
+     *
+     * @var array<string>
+     */
+    private const WRITTEN_FIELDS = ['value', 'href', 'src', 'title', 'tooltip', 'alt'];
+
+    /**
      * The nodes no include stands inside, as carve-php's snippet registry skips them.
      *
      * @var array<string, true>
@@ -404,8 +411,8 @@ final class ChatRenderer implements OutputWriter
     }
 
     /**
-     * The node count and the UTF-8 bytes of the strings below `$nodes`, with the destinations and titles that their
-     * unresolved references take from `$scope`.
+     * The node count and the UTF-8 bytes of the written fields below `$nodes`, with the destinations and titles that
+     * their unresolved references take from `$scope`.
      *
      * @param array<mixed> $nodes
      * @param array<int> $scope
@@ -422,12 +429,11 @@ final class ChatRenderer implements OutputWriter
             [$innerCount, $innerBytes] = $this->measure($node->children ?? [], $scope);
             $count += 1 + $innerCount;
             $bytes += $innerBytes;
-            foreach ($node->f as $field) {
-                $bytes += is_string($field) ? strlen($field) : 0;
-            }
             $reference = $this->reference($node, $scope);
-            foreach ($reference === null ? [] : $reference->f as $field) {
-                $bytes += is_string($field) ? strlen($field) : 0;
+            foreach (self::WRITTEN_FIELDS as $field) {
+                $own = $node->f[$field] ?? null;
+                $taken = $reference?->f[$field] ?? null;
+                $bytes += (is_string($own) ? strlen($own) : 0) + (is_string($taken) ? strlen($taken) : 0);
             }
         }
 
