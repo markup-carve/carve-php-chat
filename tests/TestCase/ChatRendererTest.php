@@ -53,6 +53,44 @@ final class ChatRendererTest extends TestCase
         );
     }
 
+    public function testSnippetExpansionStopsAtTheCoreDepth(): void
+    {
+        $source = '';
+        for ($i = 1; $i <= 20; $i++) {
+            $source .= '{$d' . $i . '}: y{{ $d' . ($i + 1) . ' }}' . "\n\n";
+        }
+        $source .= '{$d21}: end' . "\n\n" . 'Use {{ $d1 }}.' . "\n";
+
+        self::assertSame(
+            'Use ' . str_repeat('y', 16) . '{{ $d17 }}.' . "\n",
+            (new ChatRenderer((new FlavorRegistry())->get('whatsapp')))->render(Carve::parse($source)),
+        );
+    }
+
+    public function testDoublingSnippetsStayWithinTheNodeBudget(): void
+    {
+        $source = '{$a0}: x' . "\n\n";
+        for ($i = 1; $i <= 24; $i++) {
+            $source .= '{$a' . $i . '}: {{ $a' . ($i - 1) . ' }}{{ $a' . ($i - 1) . ' }}' . "\n\n";
+        }
+        $source .= 'Use {{ $a24 }}.' . "\n";
+
+        $text = (new ChatRenderer((new FlavorRegistry())->get('whatsapp')))->render(Carve::parse($source));
+
+        self::assertLessThan(1000000, strlen($text));
+        self::assertStringContainsString('{{ $a', $text);
+    }
+
+    public function testReferenceLinkInsideASnippetResolves(): void
+    {
+        $document = Carve::parse('{$x}: [label][ref]' . "\n\n" . 'Use {{ $x }}.' . "\n\n[ref]: https://example.com\n");
+
+        self::assertSame(
+            "Use <https://example.com|label>.\n",
+            (new ChatRenderer((new FlavorRegistry())->get('slack')))->render($document),
+        );
+    }
+
     public function testLeafExtensionLineIsItsOwnBlock(): void
     {
         $document = Carve::parse('::youtube[dQw4w9WgXcQ]{title=T}' . "\n\nNext paragraph.\n");

@@ -9,6 +9,7 @@ use MarkupCarve\Carve\Carve;
 use MarkupCarve\Carve\Node;
 use MarkupCarve\Carve\OptionError;
 use MarkupCarve\Carve\Output\OutputWriter;
+use MarkupCarve\Carve\Snippet\Expander as SnippetExpander;
 
 final class ChatRenderer implements OutputWriter
 {
@@ -72,6 +73,15 @@ final class ChatRenderer implements OutputWriter
      */
     private array $activeSnippets = [];
 
+    private int $snippetNodes = 0;
+
+    /**
+     * Link reference definitions by key, for references a snippet copies unresolved.
+     *
+     * @var array<string, \MarkupCarve\Carve\Node>
+     */
+    private array $references = [];
+
     /**
      * @var array
      */
@@ -121,7 +131,8 @@ final class ChatRenderer implements OutputWriter
         $this->rangeMode = $this->flavor->output() === OutputMode::Ranges;
         $this->positions = [];
         $this->includeSites = [];
-        $this->snippets = $this->activeSnippets = [];
+        $this->snippets = $this->activeSnippets = $this->references = [];
+        $this->snippetNodes = 0;
         $this->collectSnippets($document->children ?? []);
         $this->indexPositions($document, json_decode(Carve::encodeTree($document), true), $sourceFile);
         $text = $this->renderNode($document);
@@ -312,6 +323,8 @@ final class ChatRenderer implements OutputWriter
             }
             if ($item->type === 'snippet_definition') {
                 $this->snippets[(string)($item->f['name'] ?? '')] ??= $item;
+            } elseif ($item->type === 'link_reference_definition') {
+                $this->references[(string)($item->f['key'] ?? '')] ??= $item;
             } elseif (!isset(self::HOLDS_NO_SNIPPET[$item->type])) {
                 $this->collectSnippets([$item->children ?? [], ...array_values($item->f)], $depth + 1);
             }
@@ -319,14 +332,23 @@ final class ChatRenderer implements OutputWriter
     }
 
     /**
-     * An unknown or recursive use stays the literal directive, as the HTML render keeps it.
+     * An unknown or recursive use stays the literal directive, as the HTML render keeps it, and so does a use past
+     * the core expansion limits (C2-N-093): the nesting depth and the number of copied nodes.
      */
     private function snippetUse(Node $node): string
     {
         $name = (string)($node->f['name'] ?? '');
         $block = ($node->f['mode'] ?? 'inline') === 'block';
         $definition = $this->snippets[$name] ?? null;
-        if ($definition === null || isset($this->activeSnippets[$name])) {
+        if ($definition !== null && !isset($this->activeSnippets[$name])) {
+            $this->snippetNodes += $this->countNodes($definition->children ?? []);
+        }
+        if (
+            $definition === null
+            || isset($this->activeSnippets[$name])
+            || count($this->activeSnippets) >= SnippetExpander::DEPTH
+            || $this->snippetNodes > SnippetExpander::NODES
+        ) {
             $content = $this->escapeText('{{ $' . $name . ' }}');
         } else {
             $this->activeSnippets[$name] = true;
@@ -338,6 +360,35 @@ final class ChatRenderer implements OutputWriter
         }
 
         return $block ? $content . "\n\n" : $content;
+    }
+
+    /**
+     * @param array<mixed> $nodes
+     */
+    private function countNodes(array $nodes): int
+    {
+        $count = 0;
+        foreach ($nodes as $node) {
+            if ($node instanceof Node) {
+                $count += 1 + $this->countNodes($node->children ?? []);
+            }
+        }
+
+        return $count;
+    }
+
+    /**
+     * A field of a link or image; inside a snippet copy, which the parse left unresolved, from its definition.
+     */
+    private function linkField(Node $node, string $field): string
+    {
+        $value = $node->f[$field] ?? null;
+        if ($value === null && $this->activeSnippets !== [] && ($node->f['namespace'] ?? '') === 'link') {
+            $definition = $this->references[(string)($node->f['key'] ?? '')] ?? null;
+            $value = $definition?->f[$field === 'src' ? 'href' : $field] ?? null;
+        }
+
+        return is_string($value) ? $value : '';
     }
 
     private function inlineFallback(Node $node): string
@@ -538,7 +589,7 @@ final class ChatRenderer implements OutputWriter
     private function link(Node $node): string
     {
         $content = $this->children($node);
-        $url = $this->stripControls((string)($node->f['href'] ?? ''));
+        $url = $this->stripControls($this->linkField($node, 'href'));
         if ($url === '' || !$this->safeUrl($url)) {
             return $content;
         }
@@ -547,7 +598,7 @@ final class ChatRenderer implements OutputWriter
         }
 
         return match ($this->flavor->linkStyle()) {
-            LinkStyle::Markdown => '[' . str_replace(['\\', '[', ']'], ['\\\\', '\[', '\]'], $content) . '](' . $this->escapeMarkdownDestination($url, $node->f['title'] ?? null) . ')',
+            LinkStyle::Markdown => '[' . str_replace(['\\', '[', ']'], ['\\\\', '\[', '\]'], $content) . '](' . $this->escapeMarkdownDestination($url, $this->linkField($node, 'title') ?: null) . ')',
             LinkStyle::SlackPipe => '<' . $this->escapeSlackUrl($url) . '|' . $content . '>',
             LinkStyle::Html => '<a href="' . $this->escapeHtmlAttribute($url) . '">' . $content . '</a>',
             LinkStyle::None => $this->template($node, $content),
@@ -705,7 +756,7 @@ final class ChatRenderer implements OutputWriter
     {
         $config = $this->flavor->emission($node->type) ?? [];
         $template = (string)($config['template'] ?? '{content}');
-        $url = (string)($node->f['href'] ?? $node->f['src'] ?? '');
+        $url = $this->linkField($node, 'href') ?: $this->linkField($node, 'src');
         $alt = (string)($node->f['alt'] ?? '');
         if ($url === '' || !$this->safeUrl($url)) {
             $template = str_replace([' ({url})', '({url})'], '', $template);
