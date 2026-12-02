@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MarkupCarve\Chat;
 
+use Closure;
 use MarkupCarve\Carve\Attrs;
 use MarkupCarve\Carve\Carve;
 use MarkupCarve\Carve\Node;
@@ -361,57 +362,99 @@ final class ChatRenderer implements OutputWriter
      */
     private function snippetUse(Node $node): string
     {
-        $name = (string)($node->f['name'] ?? '');
-        $block = ($node->f['mode'] ?? 'inline') === 'block';
-        [$definition, $scope] = $this->snippets[$name] ?? [null, []];
-        if ($definition !== null && !isset($this->activeSnippets[$name])) {
-            [$nodes, $bytes] = $this->measure($definition->children ?? []);
-            $this->snippetNodes += $nodes;
-            $this->snippetBytes += $bytes;
-        }
-        if (
-            $definition === null
-            || isset($this->activeSnippets[$name])
-            || count($this->activeSnippets) >= SnippetExpander::DEPTH
-            || $this->snippetNodes > SnippetExpander::NODES
-            || $this->snippetBytes > $this->snippetByteBudget
-        ) {
-            $content = $this->escapeText('{{ $' . $name . ' }}');
-        } else {
-            $this->activeSnippets[$name] = true;
-            $outerScope = $this->snippetScope;
-            $this->snippetScope = $scope;
-            try {
-                $content = $this->children($definition);
-            } finally {
-                unset($this->activeSnippets[$name]);
-                $this->snippetScope = $outerScope;
-            }
-        }
+        $content = $this->expandSnippet($node, fn (Node $definition): string => $this->children($definition))
+            ?? $this->escapeText($this->snippetLiteral($node));
 
-        return $block ? $content . "\n\n" : $content;
+        return ($node->f['mode'] ?? 'inline') === 'block' ? $content . "\n\n" : $content;
+    }
+
+    private function snippetLiteral(Node $node): string
+    {
+        return '{{ $' . (string)($node->f['name'] ?? '') . ' }}';
     }
 
     /**
-     * The node count and the UTF-8 bytes of the values below `$nodes`.
+     * Renders the definition of a use with `$render`, or gives null where the use stays literal.
+     *
+     * @param \MarkupCarve\Carve\Node $node
+     * @param \Closure(\MarkupCarve\Carve\Node): string $render
+     */
+    private function expandSnippet(Node $node, Closure $render): ?string
+    {
+        $name = (string)($node->f['name'] ?? '');
+        [$definition, $scope] = $this->snippets[$name] ?? [null, []];
+        if ($definition === null || isset($this->activeSnippets[$name]) || count($this->activeSnippets) >= SnippetExpander::DEPTH) {
+            return null;
+        }
+        [$nodes, $bytes] = $this->measure($definition->children ?? [], $scope);
+        $this->snippetNodes += $nodes;
+        $this->snippetBytes += $bytes;
+        if ($this->snippetNodes > SnippetExpander::NODES || $this->snippetBytes > $this->snippetByteBudget) {
+            return null;
+        }
+        $this->activeSnippets[$name] = true;
+        $outerScope = $this->snippetScope;
+        $this->snippetScope = $scope;
+        try {
+            return $render($definition);
+        } finally {
+            unset($this->activeSnippets[$name]);
+            $this->snippetScope = $outerScope;
+        }
+    }
+
+    /**
+     * The node count and the UTF-8 bytes of the strings below `$nodes`, with the destinations and titles that their
+     * unresolved references take from `$scope`.
      *
      * @param array<mixed> $nodes
+     * @param array<int> $scope
      *
      * @return array{int, int}
      */
-    private function measure(array $nodes): array
+    private function measure(array $nodes, array $scope): array
     {
         $count = $bytes = 0;
         foreach ($nodes as $node) {
-            if ($node instanceof Node) {
-                [$innerCount, $innerBytes] = $this->measure($node->children ?? []);
-                $value = $node->f['value'] ?? null;
-                $count += 1 + $innerCount;
-                $bytes += (is_string($value) ? strlen($value) : 0) + $innerBytes;
+            if (!$node instanceof Node) {
+                continue;
+            }
+            [$innerCount, $innerBytes] = $this->measure($node->children ?? [], $scope);
+            $count += 1 + $innerCount;
+            $bytes += $innerBytes;
+            foreach ($node->f as $field) {
+                $bytes += is_string($field) ? strlen($field) : 0;
+            }
+            $reference = $this->reference($node, $scope);
+            foreach ($reference === null ? [] : $reference->f as $field) {
+                $bytes += is_string($field) ? strlen($field) : 0;
             }
         }
 
         return [$count, $bytes];
+    }
+
+    /**
+     * The link reference definition an unresolved reference reaches from `$scope`.
+     *
+     * C2-N-054: a reference reaches the definitions of its own file, else of the nearest including file.
+     *
+     * @param \MarkupCarve\Carve\Node $node
+     * @param array<int> $scope
+     */
+    private function reference(Node $node, array $scope): ?Node
+    {
+        if (isset($node->f['href']) || isset($node->f['src']) || ($node->f['namespace'] ?? '') !== 'link') {
+            return null;
+        }
+        $key = (string)($node->f['key'] ?? '');
+        foreach ($scope as $id) {
+            if (isset($this->references[$id][$key])) {
+                return $this->references[$id][$key];
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -420,17 +463,8 @@ final class ChatRenderer implements OutputWriter
     private function linkField(Node $node, string $field): string
     {
         $value = $node->f[$field] ?? null;
-        if ($value === null && $this->activeSnippets !== [] && ($node->f['namespace'] ?? '') === 'link') {
-            // C2-N-054: a reference reaches the definitions of its own file, else of the nearest including file.
-            $key = (string)($node->f['key'] ?? '');
-            foreach ($this->snippetScope as $scope) {
-                $definition = $this->references[$scope][$key] ?? null;
-                if ($definition !== null) {
-                    $value = $definition->f[$field === 'src' ? 'href' : $field] ?? null;
-
-                    break;
-                }
-            }
+        if ($value === null && $this->activeSnippets !== []) {
+            $value = $this->reference($node, $this->snippetScope)?->f[$field === 'src' ? 'href' : $field] ?? null;
         }
 
         return is_string($value) ? $value : '';
@@ -711,6 +745,10 @@ final class ChatRenderer implements OutputWriter
 
     private function plain(Node $node): string
     {
+        if ($node->type === 'snippet_use') {
+            return $this->expandSnippet($node, fn (Node $definition): string => $this->plainNodes($definition->children ?? []))
+                ?? $this->snippetLiteral($node);
+        }
         if (in_array($node->type, ['text', 'escaped_text', 'code', 'raw_text'], true)) {
             return $this->value($node);
         }

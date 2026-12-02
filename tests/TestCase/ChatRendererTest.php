@@ -113,6 +113,26 @@ final class ChatRendererTest extends TestCase
         );
     }
 
+    public function testSnippetUseInATableCellRendersItsDefinition(): void
+    {
+        $document = Carve::parse('{$x}: value' . "\n\n" . '| a | {{ $x }} |' . "\n");
+
+        self::assertStringContainsString('value', (new ChatRenderer((new FlavorRegistry())->get('slack')))->render($document));
+    }
+
+    public function testDoublingSnippetsWithALongDestinationStayWithinTheTextBudget(): void
+    {
+        $source = '{$a0}: [l][r]' . "\n\n";
+        for ($i = 1; $i <= 12; $i++) {
+            $source .= '{$a' . $i . '}: {{ $a' . ($i - 1) . ' }}{{ $a' . ($i - 1) . ' }}' . "\n\n";
+        }
+        $source .= 'Use {{ $a12 }}.' . "\n\n[r]: https://example.com/" . str_repeat('p', 4000) . "\n";
+
+        $text = (new ChatRenderer((new FlavorRegistry())->get('slack')))->render(Carve::parse($source));
+
+        self::assertLessThan(1100000, strlen($text));
+    }
+
     public function testReferenceLinkInsideASnippetResolves(): void
     {
         $document = Carve::parse('{$x}: [label][ref]' . "\n\n" . 'Use {{ $x }}.' . "\n\n[ref]: https://example.com\n");
