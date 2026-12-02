@@ -387,11 +387,11 @@ final class ChatRenderer implements OutputWriter
             return null;
         }
         [$nodes, $bytes] = $this->measure($definition->children ?? [], $scope);
-        $this->snippetNodes += $nodes;
-        $this->snippetBytes += $bytes;
-        if ($this->snippetNodes > SnippetExpander::NODES || $this->snippetBytes > $this->snippetByteBudget) {
+        if ($this->snippetNodes + $nodes > SnippetExpander::NODES || $this->snippetBytes + $bytes > $this->snippetByteBudget) {
             return null;
         }
+        $this->snippetNodes += $nodes;
+        $this->snippetBytes += $bytes;
         $this->activeSnippets[$name] = true;
         $outerScope = $this->snippetScope;
         $this->snippetScope = $scope;

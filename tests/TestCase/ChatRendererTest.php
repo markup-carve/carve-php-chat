@@ -95,6 +95,19 @@ final class ChatRendererTest extends TestCase
         self::assertStringContainsString('{{ $a0 }}', $text);
     }
 
+    public function testARefusedLargeSnippetLeavesRoomForASmallOne(): void
+    {
+        $source = '{$small}: tiny' . "\n\n" . '{$a0}: ' . str_repeat('x', 12000) . "\n\n";
+        for ($i = 1; $i <= 10; $i++) {
+            $source .= '{$a' . $i . '}: {{ $a' . ($i - 1) . ' }}{{ $a' . ($i - 1) . ' }}' . "\n\n";
+        }
+        $source .= 'Use {{ $a10 }}.' . "\n\n" . 'Then {{ $small }}.' . "\n";
+
+        $text = (new ChatRenderer((new FlavorRegistry())->get('whatsapp')))->render(Carve::parse($source));
+
+        self::assertStringContainsString('Then tiny.', $text);
+    }
+
     public function testSnippetFromAnIncludeUsesThatFilesReference(): void
     {
         $document = Carve::parse("[ref]: https://main.example\n\n{{ part.crv }}\n\n" . 'Use {{ $x }}.' . "\n", [
