@@ -122,7 +122,7 @@ final class ChatRenderer implements OutputWriter
         $this->positions = [];
         $this->includeSites = [];
         $this->snippets = $this->activeSnippets = [];
-        $this->collectSnippets($document);
+        $this->collectSnippets($document->children ?? []);
         $this->indexPositions($document, json_decode(Carve::encodeTree($document), true), $sourceFile);
         $text = $this->renderNode($document);
         if ($this->appendix !== []) {
@@ -270,15 +270,50 @@ final class ChatRenderer implements OutputWriter
     }
 
     /**
-     * C2-N-090: the first top-level definition of a name wins; definitions stand outside every container.
+     * The nodes no include stands inside, as carve-php's snippet registry skips them.
+     *
+     * @var array<string, true>
      */
-    private function collectSnippets(Node $node): void
+    private const HOLDS_NO_SNIPPET = [
+        'paragraph' => true,
+        'heading' => true,
+        'code_block' => true,
+        'comment' => true,
+        'raw_block' => true,
+        'thematic_break' => true,
+        'line_block' => true,
+        'snippet_use' => true,
+        'cell_paragraph' => true,
+        'link_reference_definition' => true,
+        'abbreviation_def' => true,
+        'citation_definition' => true,
+        'frontmatter' => true,
+    ];
+
+    /**
+     * C2-N-090: the first definition of a name in document order wins, also from an include inside a container.
+     *
+     * @param array<mixed> $list Nodes, or slot arrays of nodes.
+     * @param int $depth
+     */
+    private function collectSnippets(array $list, int $depth = 0): void
     {
-        foreach ($node->children ?? [] as $child) {
-            if ($child->type === 'snippet_definition') {
-                $this->snippets[(string)($child->f['name'] ?? '')] ??= $child;
-            } elseif ($child->type === 'include') {
-                $this->collectSnippets($child);
+        if ($depth >= self::MAX_RENDER_DEPTH) {
+            return;
+        }
+        foreach ($list as $item) {
+            if (is_array($item)) {
+                $this->collectSnippets($item, $depth + 1);
+
+                continue;
+            }
+            if (!$item instanceof Node) {
+                continue;
+            }
+            if ($item->type === 'snippet_definition') {
+                $this->snippets[(string)($item->f['name'] ?? '')] ??= $item;
+            } elseif (!isset(self::HOLDS_NO_SNIPPET[$item->type])) {
+                $this->collectSnippets([$item->children ?? [], ...array_values($item->f)], $depth + 1);
             }
         }
     }

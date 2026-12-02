@@ -38,6 +38,21 @@ final class ChatRendererTest extends TestCase
         );
     }
 
+    public function testSnippetDefinedInAnIncludeInsideAListResolves(): void
+    {
+        $document = Carve::parse("- {{ a.crv }}\n\n" . 'Use {{ $v }}.' . "\n", [
+
+            'includes' => [
+                'resolver' => static fn (array $request): array => ['text' => '{$v}: value' . "\n", 'id' => $request['path']],
+            ],
+        ]);
+
+        self::assertSame(
+            "- \n\nUse value.\n",
+            (new ChatRenderer((new FlavorRegistry())->get('whatsapp')))->render($document),
+        );
+    }
+
     public function testLeafExtensionLineIsItsOwnBlock(): void
     {
         $document = Carve::parse('::youtube[dQw4w9WgXcQ]{title=T}' . "\n\nNext paragraph.\n");
