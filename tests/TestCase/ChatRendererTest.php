@@ -156,6 +156,16 @@ final class ChatRendererTest extends TestCase
         );
     }
 
+    public function testHeadingReferenceInsideASnippetResolves(): void
+    {
+        $document = Carve::parse("# Heading\n\n" . '{$x}: [Heading][] and [heading][]' . "\n\n" . 'Use {{ $x }}.' . "\n");
+
+        self::assertStringContainsString(
+            'Use <#Heading|Heading> and <#Heading|heading>.',
+            (new ChatRenderer((new FlavorRegistry())->get('slack')))->render($document),
+        );
+    }
+
     public function testReferenceLinkInsideASnippetResolves(): void
     {
         $document = Carve::parse('{$x}: [label][ref]' . "\n\n" . 'Use {{ $x }}.' . "\n\n[ref]: https://example.com\n");

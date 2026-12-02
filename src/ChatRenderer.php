@@ -11,6 +11,7 @@ use MarkupCarve\Carve\Node;
 use MarkupCarve\Carve\OptionError;
 use MarkupCarve\Carve\Output\OutputWriter;
 use MarkupCarve\Carve\Snippet\Expander as SnippetExpander;
+use Normalizer;
 
 final class ChatRenderer implements OutputWriter
 {
@@ -97,6 +98,13 @@ final class ChatRenderer implements OutputWriter
     private array $references = [];
 
     /**
+     * Heading fragments by their case-folded text, for a reference a snippet copies that no definition names.
+     *
+     * @var array<string, string>
+     */
+    private array $headings = [];
+
+    /**
      * @var array
      */
     /**
@@ -145,7 +153,7 @@ final class ChatRenderer implements OutputWriter
         $this->rangeMode = $this->flavor->output() === OutputMode::Ranges;
         $this->positions = [];
         $this->includeSites = [];
-        $this->snippets = $this->activeSnippets = $this->references = $this->snippetScope = [];
+        $this->snippets = $this->activeSnippets = $this->references = $this->snippetScope = $this->headings = [];
         $this->snippetNodes = $this->snippetBytes = 0;
         $sourceBytes = $document->f['srcByteLength'] ?? 0;
         $this->snippetByteBudget = max(self::SNIPPET_TEXT_BYTES, (is_int($sourceBytes) ? $sourceBytes : 0) * 8);
@@ -356,6 +364,13 @@ final class ChatRenderer implements OutputWriter
                 $this->snippets[(string)($item->f['name'] ?? '')] ??= [$item, $scope];
             } elseif ($item->type === 'link_reference_definition') {
                 $this->references[$scope[0]][(string)($item->f['key'] ?? '')] ??= $item;
+            } elseif ($item->type === 'heading') {
+                $attrs = $item->f['attrs'] ?? null;
+                $id = $attrs instanceof Attrs ? $attrs->get('id') : null;
+                $id ??= $item->f['generatedId'] ?? null;
+                if (is_string($id) && $id !== '') {
+                    $this->headings[self::labelKey($this->plainNodes($item->children ?? []))] ??= '#' . $id;
+                }
             } elseif (!isset(self::HOLDS_NO_SNIPPET[$item->type])) {
                 $inner = $item->type === 'include' ? [spl_object_id($item), ...$scope] : $scope;
                 $this->collectSnippets([$item->children ?? [], ...array_values($item->f)], $inner, $depth + 1);
@@ -471,14 +486,29 @@ final class ChatRenderer implements OutputWriter
         // A resolved reference carries the title of its definition as `tooltip`.
         $value = $node->f[$field] ?? ($field === 'title' ? $node->f['tooltip'] ?? null : null);
         if ($value === null && $this->activeSnippets !== []) {
-            $value = $this->reference($node, $this->snippetScope)?->f[match ($field) {
+            $reference = $this->reference($node, $this->snippetScope);
+            $value = $reference?->f[match ($field) {
                 'src' => 'href',
                 'title' => 'tooltip',
                 default => $field,
             }] ?? null;
+            // C2-I-081, C2-I-084: a full or collapsed reference that no definition names reaches a heading of that text.
+            if ($reference === null && $field === 'href' && $node->type === 'link' && ($node->f['refForm'] ?? '') !== 'shortcut') {
+                $value = $this->headings[self::labelKey((string)($node->f['key'] ?? ''))] ?? null;
+            }
         }
 
         return is_string($value) ? $value : '';
+    }
+
+    /**
+     * C2-I-079 folds a label by case; C2-I-084 compares it with a heading in NFC.
+     */
+    private static function labelKey(string $label): string
+    {
+        $folded = mb_convert_case(trim((string)preg_replace('/\s+/u', ' ', $label)), MB_CASE_FOLD);
+
+        return (string)(Normalizer::normalize($folded) ?: $folded);
     }
 
     private function inlineFallback(Node $node): string
