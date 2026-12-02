@@ -86,6 +86,11 @@ final class ChatRenderer implements OutputWriter
 
     private int $snippetNodes = 0;
 
+    /**
+     * Set while headings are indexed, so their text is read without spending the snippet budgets.
+     */
+    private bool $indexing = false;
+
     private int $snippetBytes = 0;
 
     private int $snippetByteBudget = 0;
@@ -369,7 +374,13 @@ final class ChatRenderer implements OutputWriter
                 $id = $attrs instanceof Attrs ? $attrs->get('id') : null;
                 $id ??= $item->f['generatedId'] ?? null;
                 if (is_string($id) && $id !== '') {
-                    $this->headings[self::labelKey($this->plainNodes($item->children ?? []))] ??= '#' . $id;
+                    $this->indexing = true;
+                    try {
+                        $text = $this->plainNodes($item->children ?? []);
+                    } finally {
+                        $this->indexing = false;
+                    }
+                    $this->headings[self::labelKey($text)] ??= '#' . $id;
                 }
             } elseif (!isset(self::HOLDS_NO_SNIPPET[$item->type])) {
                 $inner = $item->type === 'include' ? [spl_object_id($item), ...$scope] : $scope;
@@ -718,7 +729,7 @@ final class ChatRenderer implements OutputWriter
         }
 
         return match ($this->flavor->linkStyle()) {
-            LinkStyle::Markdown => '[' . str_replace(['\\', '[', ']'], ['\\\\', '\[', '\]'], $content) . '](' . $this->escapeMarkdownDestination($url, $this->linkField($node, 'title') ?: null) . ')',
+            LinkStyle::Markdown => '[' . str_replace(['\\', '[', ']'], ['\\\\', '\[', '\]'], $content) . '](' . $this->escapeMarkdownDestination($url, $this->linkField($node, 'title') === '' ? null : $this->linkField($node, 'title')) . ')',
             LinkStyle::SlackPipe => '<' . $this->escapeSlackUrl($url) . '|' . $content . '>',
             LinkStyle::Html => '<a href="' . $this->escapeHtmlAttribute($url) . '">' . $content . '</a>',
             LinkStyle::None => $this->template($node, $content),
@@ -786,6 +797,9 @@ final class ChatRenderer implements OutputWriter
 
     private function plain(Node $node): string
     {
+        if ($node->type === 'snippet_use' && $this->indexing) {
+            return $this->snippetLiteral($node);
+        }
         if ($node->type === 'snippet_use') {
             return $this->expandSnippet($node, fn (Node $definition): string => $this->plainNodes($definition->children ?? []))
                 ?? $this->snippetLiteral($node);

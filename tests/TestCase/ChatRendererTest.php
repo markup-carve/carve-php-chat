@@ -156,6 +156,16 @@ final class ChatRendererTest extends TestCase
         );
     }
 
+    public function testIndexingHeadingsSpendsNoSnippetBudget(): void
+    {
+        $source = '{$big}: ' . str_repeat('x', 120000) . "\n\n"
+            . '# {{ $big }}{{ $big }}{{ $big }}{{ $big }}' . "\n\n" . 'Body {{ $big }}.' . "\n";
+
+        $text = (new ChatRenderer((new FlavorRegistry())->get('whatsapp')))->render(Carve::parse($source));
+
+        self::assertStringNotContainsString('Body {{ $big }}', $text);
+    }
+
     public function testHeadingReferenceInsideASnippetResolves(): void
     {
         $document = Carve::parse("# Heading\n\n" . '{$x}: [Heading][] and [heading][]' . "\n\n" . 'Use {{ $x }}.' . "\n");
