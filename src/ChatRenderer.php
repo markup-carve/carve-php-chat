@@ -4,11 +4,14 @@ declare(strict_types=1);
 
 namespace MarkupCarve\Chat;
 
+use Closure;
 use MarkupCarve\Carve\Attrs;
 use MarkupCarve\Carve\Carve;
 use MarkupCarve\Carve\Node;
 use MarkupCarve\Carve\OptionError;
 use MarkupCarve\Carve\Output\OutputWriter;
+use MarkupCarve\Carve\Snippet\Expander as SnippetExpander;
+use Normalizer;
 
 final class ChatRenderer implements OutputWriter
 {
@@ -63,6 +66,50 @@ final class ChatRenderer implements OutputWriter
     private array $includeSites = [];
 
     /**
+     * Each definition with its include scope chain, innermost first.
+     *
+     * @var array<string, array{\MarkupCarve\Carve\Node, array<int>}>
+     */
+    private array $snippets = [];
+
+    /**
+     * @var array<string, true>
+     */
+    private array $activeSnippets = [];
+
+    /**
+     * The include scope chain of the snippet being expanded.
+     *
+     * @var array<int>
+     */
+    private array $snippetScope = [];
+
+    private int $snippetNodes = 0;
+
+    /**
+     * Set while headings are indexed, so their text is read without spending the snippet budgets.
+     */
+    private bool $indexing = false;
+
+    private int $snippetBytes = 0;
+
+    private int $snippetByteBudget = 0;
+
+    /**
+     * Link reference definitions by include scope and key, for references a snippet copies unresolved.
+     *
+     * @var array<int, array<string, \MarkupCarve\Carve\Node>>
+     */
+    private array $references = [];
+
+    /**
+     * Heading fragments by their case-folded text, for a reference a snippet copies that no definition names.
+     *
+     * @var array<string, string>
+     */
+    private array $headings = [];
+
+    /**
      * @var array
      */
     /**
@@ -111,6 +158,11 @@ final class ChatRenderer implements OutputWriter
         $this->rangeMode = $this->flavor->output() === OutputMode::Ranges;
         $this->positions = [];
         $this->includeSites = [];
+        $this->snippets = $this->activeSnippets = $this->references = $this->snippetScope = $this->headings = [];
+        $this->snippetNodes = $this->snippetBytes = 0;
+        $sourceBytes = $document->f['srcByteLength'] ?? 0;
+        $this->snippetByteBudget = max(self::SNIPPET_TEXT_BYTES, (is_int($sourceBytes) ? $sourceBytes : 0) * 8);
+        $this->collectSnippets($document->children ?? [], [0]);
         $this->indexPositions($document, json_decode(Carve::encodeTree($document), true), $sourceFile);
         $text = $this->renderNode($document);
         if ($this->appendix !== []) {
@@ -154,6 +206,12 @@ final class ChatRenderer implements OutputWriter
         if ($type === 'document' || $type === 'include') {
             return $this->children($node);
         }
+        if ($type === 'snippet_definition') {
+            return '';
+        }
+        if ($type === 'snippet_use') {
+            return $this->snippetUse($node);
+        }
         if ($type === 'inline_extension') {
             $key = $type . ':' . ($node->f['name'] ?? '');
             $content = $this->children($node);
@@ -187,6 +245,7 @@ final class ChatRenderer implements OutputWriter
             'thematic_break' => "---\n\n",
             'div', 'admonition', 'directive' => $this->div($node),
             'block_extension' => $this->extension($node),
+            'leaf_extension' => $this->children($node) . "\n\n",
             'table' => $this->table($node),
             'line_block' => $this->lineBlock($node),
             'footnote' => '[' . $this->escapeText((string)($node->f['key'] ?? '')) . ']: ' . trim($this->children($node)) . "\n",
@@ -245,8 +304,222 @@ final class ChatRenderer implements OutputWriter
             'code_block', 'code', 'math', 'raw_inline', 'raw_text', 'citation_group' => $this->escapeText($this->value($node)),
             'table_head', 'table_body', 'table_foot', 'cell_paragraph', 'table_cell', 'table_row', 'list_item' => $this->children($node),
             'block_extension' => $this->extension($node),
+            'leaf_extension' => $this->children($node) . "\n\n",
             default => $this->children($node),
         };
+    }
+
+    /**
+     * C2-H-201: the floor of the derived-text budget, as `Expander::budgetOf()` sets it.
+     *
+     * @var int
+     */
+    private const SNIPPET_TEXT_BYTES = 1000000;
+
+    /**
+     * The node fields a copy writes into the message, which the text budget counts.
+     *
+     * @var array<string>
+     */
+    private const WRITTEN_FIELDS = ['value', 'href', 'src', 'title', 'tooltip', 'alt'];
+
+    /**
+     * The nodes no include stands inside, as carve-php's snippet registry skips them.
+     *
+     * @var array<string, true>
+     */
+    private const HOLDS_NO_SNIPPET = [
+        'paragraph' => true,
+        'heading' => true,
+        'code_block' => true,
+        'comment' => true,
+        'raw_block' => true,
+        'thematic_break' => true,
+        'line_block' => true,
+        'snippet_use' => true,
+        'cell_paragraph' => true,
+        'link_reference_definition' => true,
+        'abbreviation_def' => true,
+        'citation_definition' => true,
+        'frontmatter' => true,
+    ];
+
+    /**
+     * C2-N-090: the first definition of a name in document order wins, also from an include inside a container.
+     *
+     * @param array<mixed> $list Nodes, or slot arrays of nodes.
+     * @param array<int> $scope The include scope chain, innermost first; 0 is the document.
+     * @param int $depth
+     */
+    private function collectSnippets(array $list, array $scope, int $depth = 0): void
+    {
+        if ($depth >= self::MAX_RENDER_DEPTH) {
+            return;
+        }
+        foreach ($list as $item) {
+            if (is_array($item)) {
+                $this->collectSnippets($item, $scope, $depth + 1);
+
+                continue;
+            }
+            if (!$item instanceof Node) {
+                continue;
+            }
+            if ($item->type === 'snippet_definition') {
+                $this->snippets[(string)($item->f['name'] ?? '')] ??= [$item, $scope];
+            } elseif ($item->type === 'link_reference_definition') {
+                $this->references[$scope[0]][(string)($item->f['key'] ?? '')] ??= $item;
+            } elseif ($item->type === 'heading') {
+                $attrs = $item->f['attrs'] ?? null;
+                $id = $attrs instanceof Attrs ? $attrs->get('id') : null;
+                $id ??= $item->f['generatedId'] ?? null;
+                if (is_string($id) && $id !== '') {
+                    $this->indexing = true;
+                    try {
+                        $text = $this->plainNodes($item->children ?? []);
+                    } finally {
+                        $this->indexing = false;
+                    }
+                    $this->headings[self::labelKey($text)] ??= '#' . $id;
+                }
+            } elseif (!isset(self::HOLDS_NO_SNIPPET[$item->type])) {
+                $inner = $item->type === 'include' ? [spl_object_id($item), ...$scope] : $scope;
+                $this->collectSnippets([$item->children ?? [], ...array_values($item->f)], $inner, $depth + 1);
+            }
+        }
+    }
+
+    /**
+     * An unknown or recursive use stays the literal directive, as the HTML render keeps it, and so does a use past
+     * the core expansion limits (C2-N-093, C2-H-201): the nesting depth, the copied nodes and the copied text.
+     */
+    private function snippetUse(Node $node): string
+    {
+        $content = $this->expandSnippet($node, fn (Node $definition): string => $this->children($definition))
+            ?? $this->escapeText($this->snippetLiteral($node));
+
+        return ($node->f['mode'] ?? 'inline') === 'block' ? $content . "\n\n" : $content;
+    }
+
+    private function snippetLiteral(Node $node): string
+    {
+        return '{{ $' . (string)($node->f['name'] ?? '') . ' }}';
+    }
+
+    /**
+     * Renders the definition of a use with `$render`, or gives null where the use stays literal.
+     *
+     * @param \MarkupCarve\Carve\Node $node
+     * @param \Closure(\MarkupCarve\Carve\Node): string $render
+     */
+    private function expandSnippet(Node $node, Closure $render): ?string
+    {
+        $name = (string)($node->f['name'] ?? '');
+        [$definition, $scope] = $this->snippets[$name] ?? [null, []];
+        if ($definition === null || isset($this->activeSnippets[$name]) || count($this->activeSnippets) >= SnippetExpander::DEPTH) {
+            return null;
+        }
+        [$nodes, $bytes] = $this->measure($definition->children ?? [], $scope);
+        if ($this->snippetNodes + $nodes > SnippetExpander::NODES || $this->snippetBytes + $bytes > $this->snippetByteBudget) {
+            return null;
+        }
+        $this->snippetNodes += $nodes;
+        $this->snippetBytes += $bytes;
+        $this->activeSnippets[$name] = true;
+        $outerScope = $this->snippetScope;
+        $this->snippetScope = $scope;
+        try {
+            return $render($definition);
+        } finally {
+            unset($this->activeSnippets[$name]);
+            $this->snippetScope = $outerScope;
+        }
+    }
+
+    /**
+     * The node count and the UTF-8 bytes of the written fields below `$nodes`, with the destinations and titles that
+     * their unresolved references take from `$scope`.
+     *
+     * @param array<mixed> $nodes
+     * @param array<int> $scope
+     *
+     * @return array{int, int}
+     */
+    private function measure(array $nodes, array $scope): array
+    {
+        $count = $bytes = 0;
+        foreach ($nodes as $node) {
+            if (!$node instanceof Node) {
+                continue;
+            }
+            [$innerCount, $innerBytes] = $this->measure($node->children ?? [], $scope);
+            $count += 1 + $innerCount;
+            $bytes += $innerBytes;
+            $reference = $this->reference($node, $scope);
+            foreach (self::WRITTEN_FIELDS as $field) {
+                $own = $node->f[$field] ?? null;
+                $taken = $reference?->f[$field] ?? null;
+                $bytes += (is_string($own) ? strlen($own) : 0) + (is_string($taken) ? strlen($taken) : 0);
+            }
+        }
+
+        return [$count, $bytes];
+    }
+
+    /**
+     * The link reference definition an unresolved reference reaches from `$scope`.
+     *
+     * C2-N-054: a reference reaches the definitions of its own file, else of the nearest including file.
+     *
+     * @param \MarkupCarve\Carve\Node $node
+     * @param array<int> $scope
+     */
+    private function reference(Node $node, array $scope): ?Node
+    {
+        if (isset($node->f['href']) || isset($node->f['src']) || ($node->f['namespace'] ?? '') !== 'link') {
+            return null;
+        }
+        $key = (string)($node->f['key'] ?? '');
+        foreach ($scope as $id) {
+            if (isset($this->references[$id][$key])) {
+                return $this->references[$id][$key];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * A field of a link or image; inside a snippet copy, which the parse left unresolved, from its definition.
+     */
+    private function linkField(Node $node, string $field): string
+    {
+        // A resolved reference carries the title of its definition as `tooltip`.
+        $value = $node->f[$field] ?? ($field === 'title' ? $node->f['tooltip'] ?? null : null);
+        if ($value === null && $this->activeSnippets !== []) {
+            $reference = $this->reference($node, $this->snippetScope);
+            $value = $reference?->f[match ($field) {
+                'src' => 'href',
+                'title' => 'tooltip',
+                default => $field,
+            }] ?? null;
+            // C2-I-081, C2-I-084: a full or collapsed reference that no definition names reaches a heading of that text.
+            if ($reference === null && $field === 'href' && $node->type === 'link' && ($node->f['refForm'] ?? '') !== 'shortcut') {
+                $value = $this->headings[self::labelKey((string)($node->f['key'] ?? ''))] ?? null;
+            }
+        }
+
+        return is_string($value) ? $value : '';
+    }
+
+    /**
+     * C2-I-079 folds a label by case; C2-I-084 compares it with a heading in NFC.
+     */
+    private static function labelKey(string $label): string
+    {
+        $folded = mb_convert_case(trim((string)preg_replace('/\s+/u', ' ', $label)), MB_CASE_FOLD);
+
+        return (string)(Normalizer::normalize($folded) ?: $folded);
     }
 
     private function inlineFallback(Node $node): string
@@ -447,7 +720,7 @@ final class ChatRenderer implements OutputWriter
     private function link(Node $node): string
     {
         $content = $this->children($node);
-        $url = $this->stripControls((string)($node->f['href'] ?? ''));
+        $url = $this->stripControls($this->linkField($node, 'href'));
         if ($url === '' || !$this->safeUrl($url)) {
             return $content;
         }
@@ -456,7 +729,7 @@ final class ChatRenderer implements OutputWriter
         }
 
         return match ($this->flavor->linkStyle()) {
-            LinkStyle::Markdown => '[' . str_replace(['\\', '[', ']'], ['\\\\', '\[', '\]'], $content) . '](' . $this->escapeMarkdownDestination($url, $node->f['title'] ?? null) . ')',
+            LinkStyle::Markdown => '[' . str_replace(['\\', '[', ']'], ['\\\\', '\[', '\]'], $content) . '](' . $this->escapeMarkdownDestination($url, $this->linkField($node, 'title') === '' ? null : $this->linkField($node, 'title')) . ')',
             LinkStyle::SlackPipe => '<' . $this->escapeSlackUrl($url) . '|' . $content . '>',
             LinkStyle::Html => '<a href="' . $this->escapeHtmlAttribute($url) . '">' . $content . '</a>',
             LinkStyle::None => $this->template($node, $content),
@@ -524,6 +797,13 @@ final class ChatRenderer implements OutputWriter
 
     private function plain(Node $node): string
     {
+        if ($node->type === 'snippet_use' && $this->indexing) {
+            return $this->snippetLiteral($node);
+        }
+        if ($node->type === 'snippet_use') {
+            return $this->expandSnippet($node, fn (Node $definition): string => $this->plainNodes($definition->children ?? []))
+                ?? $this->snippetLiteral($node);
+        }
         if (in_array($node->type, ['text', 'escaped_text', 'code', 'raw_text'], true)) {
             return $this->value($node);
         }
@@ -614,7 +894,7 @@ final class ChatRenderer implements OutputWriter
     {
         $config = $this->flavor->emission($node->type) ?? [];
         $template = (string)($config['template'] ?? '{content}');
-        $url = (string)($node->f['href'] ?? $node->f['src'] ?? '');
+        $url = $this->linkField($node, 'href') ?: $this->linkField($node, 'src');
         $alt = (string)($node->f['alt'] ?? '');
         if ($url === '' || !$this->safeUrl($url)) {
             $template = str_replace([' ({url})', '({url})'], '', $template);
@@ -625,7 +905,7 @@ final class ChatRenderer implements OutputWriter
             '{content}' => $content,
             '{url}' => $this->flavor->escaper()->escapeVerbatim($this->stripControls($url)),
             '{alt}' => $this->escapeText($alt),
-            '{title}' => $this->escapeText((string)($node->f['title'] ?? '')),
+            '{title}' => $this->escapeText($this->linkField($node, 'title')),
             '{hashes}' => $hashes,
         ]);
     }

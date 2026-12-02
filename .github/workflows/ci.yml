@@ -34,7 +34,7 @@ jobs:
       - run: composer update --prefer-dist --no-progress
       - name: Verify installed engine version
         run: |
-          composer show markup-carve/carve-php --format=json | php -r '$package = json_decode(stream_get_contents(STDIN), true); exit(($package["source"]["reference"] ?? "") === "6ceebc52181efc1f5dfe6f5e7964b75c43f13a90" ? 0 : 1);'
+          composer show markup-carve/carve-php --format=json | php -r '$package = json_decode(stream_get_contents(STDIN), true); exit(($package["source"]["reference"] ?? "") === "aca0c532f4d8d9779a7448fc006aa3b01ea87a8f" ? 0 : 1);'
       - run: vendor/bin/phpunit
       - run: vendor/bin/phpstan analyse
         if: matrix.php-version == '8.2'
