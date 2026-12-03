@@ -4,11 +4,17 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
-### Changed
+### Breaking
 
-- Port chat rendering and previews to Carve 0.2's public `Node` tree and output writer registry. The PHP engine is pinned to its `next2` commit.
-- Update bundled flavors for the 0.2 AST vocabulary, migrate source fixtures, and retain safe URL handling and loss reports.
-- Parse with `Carve::parse()` and register `ChatRenderer` through `Carve::writers()` for `Carve::writeTo()`.
+- Port chat rendering and previews to Carve 0.2's public `Node` tree and output writer registry. Parse with `Carve::parse()` and register `ChatRenderer` through `Carve::writers()` for `Carve::writeTo()` (#31).
+- Update bundled flavors for the 0.2 AST vocabulary, migrate source fixtures, and retain safe URL handling and loss reports (#31).
+- Remove `ChatFlavor::toProfile()`. Flavor definitions configure the chat writer directly; pick one through `FlavorRegistry` (#31).
+
+### Improvements
+
+- Chat and preview tables expand merged cells through the engine's `Carve::tableGrid()`, so every occupied row and column slot appears in the output (#36).
+- Named snippets print their value and the leaf extension line prints its label as a block of its own. A snippet use past the engine's expansion limits stays literal (#42).
+- Task items print their state as a ballot box, which a flavor can rename with `task_checked` and `task_open` (#44).
 
 ## 0.1.5 - 2026-11-12
 ### Added
