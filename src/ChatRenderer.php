@@ -637,14 +637,14 @@ final class ChatRenderer implements OutputWriter
         $this->listDepth++;
         $config = $this->flavor->emission('list') ?? [];
         $ordered = ($node->f['marker']['kind'] ?? '') !== 'bullet';
-        $number = (int)($node->f['start'] ?? 1);
+        $number = (int)($node->f['marker']['start'] ?? 1);
         $out = '';
         foreach ($node->children ?? [] as $item) {
             if ($item->type !== 'list_item') {
                 continue;
             }
             $prefix = $ordered ? str_replace('{number}', (string)$number++, (string)($config['ordered'] ?? '{number}. ')) : (string)($config['bullet'] ?? '- ');
-            $content = trim($this->children($item));
+            $content = $this->taskBox($item) . trim($this->children($item));
             $lines = explode("\n", $content);
             $first = array_shift($lines);
             $out .= str_repeat('  ', $this->listDepth - 1) . $prefix . $first . "\n";
@@ -655,6 +655,28 @@ final class ChatRenderer implements OutputWriter
         $this->listDepth--;
 
         return $out . ($this->listDepth === 0 ? "\n" : '');
+    }
+
+    /**
+     * C2-H-032: only the `x` mark is checked; every other task mark writes the open box.
+     */
+    private function taskBox(Node $item): string
+    {
+        $task = $item->f['task'] ?? null;
+        if (!is_array($task)) {
+            return '';
+        }
+        $checked = ($task['mark'] ?? ' ') === 'x';
+        $config = $this->flavor->emission('list_item') ?? [];
+        $box = (string)($config[$checked ? 'task_checked' : 'task_open'] ?? ($checked ? "\u{2611}" : "\u{2610}"));
+        if ($box === '') {
+            $position = $this->positions[spl_object_id($item)] ?? [];
+            $this->losses[] = new Loss('list_item', $position['startLine'] ?? null, Fallback::Drop, sprintf('Task state of "list_item" is not written in %s.', $this->flavor->id()), $item->file, $this->includeSites[spl_object_id($item)] ?? null);
+
+            return '';
+        }
+
+        return $this->escapeText($box) . ' ';
     }
 
     private function div(Node $node): string

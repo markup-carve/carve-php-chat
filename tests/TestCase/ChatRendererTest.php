@@ -195,6 +195,58 @@ final class ChatRendererTest extends TestCase
         self::assertSame(['leaf_extension'], array_map(static fn ($loss): string => $loss->nodeType, $result->losses));
     }
 
+    public function testTaskStateSurvivesInEveryListKind(): void
+    {
+        $document = Carve::parse("- [x] done\n- [-] dropped\n\n3. [X] done\n4. [ ] open\n   - [x] nested\n");
+        $result = (new ChatRenderer((new FlavorRegistry())->get('whatsapp')))->renderResult($document);
+
+        self::assertSame("- \u{2611} done\n- \u{2610} dropped\n\n3. \u{2611} done\n4. \u{2610} open\n   \n     - \u{2611} nested\n", $result->text);
+        self::assertSame([], $result->losses);
+    }
+
+    public function testTaskBoxShiftsRangeOffsets(): void
+    {
+        $result = (new ChatRenderer((new FlavorRegistry())->get('telegram-entities')))->renderResult(Carve::parse("1. [x] *bold*\n"));
+
+        self::assertSame("1. \u{2611} bold\n", $result->text);
+        self::assertSame([['start' => 5, 'length' => 4, 'style' => 'bold']], $result->rangesToArray());
+    }
+
+    public function testFlavorCanRenameOrDropTheTaskBox(): void
+    {
+        $flavor = (new FlavorRegistry())->fromJsonFile(__DIR__ . '/../fixtures/flavors/slack-plaintasks.json');
+        $result = (new ChatRenderer($flavor))->renderResult(Carve::parse("- [x] done\n- [ ] open\n"));
+
+        self::assertSame("- [x] done\n- open\n", $result->text);
+        $taskLosses = array_values(array_filter($result->losses, static fn ($loss): bool => $loss->nodeType === 'list_item'));
+        self::assertCount(1, $taskLosses);
+        self::assertSame(2, $taskLosses[0]->sourceLine);
+    }
+
+    public function testPreviewShowsTheTaskBox(): void
+    {
+        $html = (new ChatPreviewRenderer((new FlavorRegistry())->get('discord')))->render(Carve::parse("- [x] done\n- [ ] open\n"));
+
+        self::assertStringContainsString("<li>\u{2611} done</li><li>\u{2610} open</li>", $html);
+    }
+
+    public function testOrderedListKeepsItsStartNumber(): void
+    {
+        $document = Carve::parse("3. a\n4. b\n");
+        $registry = new FlavorRegistry();
+
+        self::assertSame("3. a\n4. b\n", (new ChatRenderer($registry->get('slack')))->render($document));
+        self::assertSame('<div>3. a</div><div>4. b</div>', (new ChatPreviewRenderer($registry->get('slack')))->render($document));
+        self::assertSame('<ol start="3"><li>a</li><li>b</li></ol>', (new ChatPreviewRenderer($registry->get('discord')))->render($document));
+    }
+
+    public function testRangePreviewKeepsMultibyteCharacters(): void
+    {
+        $html = (new ChatPreviewRenderer((new FlavorRegistry())->get('signal')))->render(Carve::parse("- [x] Grüße *fett* <a>\n"));
+
+        self::assertSame("<div class=\"chat-plain\">- \u{2611} Grüße <strong>fett</strong> &lt;a&gt;\n</div>", $html);
+    }
+
     public function testPerFlavorRendering(): void
     {
         $document = $this->richDocument();

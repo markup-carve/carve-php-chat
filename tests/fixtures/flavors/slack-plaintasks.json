@@ -1,0 +1,8 @@
+{
+  "id": "slack-plaintasks",
+  "label": "Slack (plain task boxes)",
+  "extends": "slack",
+  "nodes": {
+    "list_item": { "support": "native", "task_checked": "[x]", "task_open": "" }
+  }
+}

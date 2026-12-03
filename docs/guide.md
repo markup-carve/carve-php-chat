@@ -229,6 +229,7 @@ Keyed by Carve 0.2 AST type strings. Node fields live in `MarkupCarve\Carve\Node
 | `output` | `markup` (default), `ranges` |
 | `offsets` | `utf16` (default), `utf8`, `codepoints` - range-based only |
 | `style` | style name per node, range-based only (e.g. `BOLD`) |
+| `task_checked`, `task_open` | on `list_item`: the box written before a task item (default `☑` and `☐`); an empty string drops it and reports a `list_item` loss |
 
 Template placeholders: `{content}`, `{url}`, `{alt}`, `{title}`, `{hashes}`.
 
