@@ -68,7 +68,13 @@ final class ChatPreviewRenderer
 
         $out = '';
         $length = strlen($text);
-        for ($i = 0; $i <= $length; $i++) {
+        $cuts = array_unique([0, ...array_keys($opens), ...array_keys($closes), $length]);
+        sort($cuts);
+        $from = 0;
+        foreach ($cuts as $i) {
+            // Escape whole runs between tag positions: a lone byte of a multibyte character is not valid UTF-8.
+            $out .= $this->escape(substr($text, $from, $i - $from));
+            $from = $i;
             // Close what ends here before opening what starts here, innermost
             // span first, so the tags stay balanced when spans nest.
             foreach (array_reverse($closes[$i] ?? []) as $tag) {
@@ -76,9 +82,6 @@ final class ChatPreviewRenderer
             }
             foreach ($opens[$i] ?? [] as $tag) {
                 $out .= $tag;
-            }
-            if ($i < $length) {
-                $out .= $this->escape($text[$i]);
             }
         }
 
@@ -251,7 +254,7 @@ final class ChatPreviewRenderer
         $ordered = ($node->f['marker']['kind'] ?? 'bullet') !== 'bullet';
         if (!$this->flavor->supports('list')) {
             $lines = '';
-            $number = (int)($node->f['start'] ?? 1);
+            $number = (int)($node->f['marker']['start'] ?? 1);
             foreach ($node->children ?? [] as $item) {
                 $prefix = $ordered ? $number++ . '. ' : '- ';
                 $lines .= '<div>' . $this->escape($prefix) . $this->itemContent($item) . '</div>';
@@ -260,18 +263,31 @@ final class ChatPreviewRenderer
             return $lines;
         }
         $tag = $ordered ? 'ol' : 'ul';
+        $start = (int)($node->f['marker']['start'] ?? 1);
 
-        return '<' . $tag . '>' . $this->children($node) . '</' . $tag . '>';
+        return '<' . $tag . ($ordered && $start !== 1 ? ' start="' . $start . '"' : '') . '>' . $this->children($node) . '</' . $tag . '>';
     }
 
     private function itemContent(Node $item): string
     {
-        $out = '';
+        $out = $this->taskBox($item);
         foreach ($item->children ?? [] as $child) {
             $out .= $child->type === 'paragraph' ? $this->children($child) : $this->node($child);
         }
 
         return $out;
+    }
+
+    private function taskBox(Node $item): string
+    {
+        $task = $item->f['task'] ?? null;
+        if (!is_array($task)) {
+            return '';
+        }
+        $checked = ($task['mark'] ?? ' ') === 'x';
+        $box = (string)(($this->flavor->emission('list_item') ?? [])[$checked ? 'task_checked' : 'task_open'] ?? ($checked ? "\u{2611}" : "\u{2610}"));
+
+        return $box === '' ? '' : $this->escape($box) . ' ';
     }
 
     private function inlineExtension(Node $node): string
