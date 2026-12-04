@@ -4,8 +4,6 @@ Render Carve 0.2 documents as WhatsApp, Slack, Telegram, Discord, or Signal mess
 
 ## Install
 
-Carve 0.1 users stay on the `0.1` branch.
-
 Install it with Composer:
 
 ```sh
