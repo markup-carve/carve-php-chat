@@ -28,7 +28,7 @@
         "php": ">=8.2",
         "ext-json": "*",
         "ext-mbstring": "*",
-        "markup-carve/carve-php": "dev-main#0d2e56c680fffccfc5b9fc12052344b61d36f01e"
+        "markup-carve/carve-php": "^0.2.0"
     },
     "require-dev": {
         "phpunit/phpunit": "^11.5 || ^12.0 || ^13.0",
@@ -62,12 +62,7 @@
     },
     "extra": {
         "branch-alias": {
-            "dev-main": "0.1.x-dev"
+            "dev-main": "0.2.x-dev"
         }
-    },
-    "repositories": [{
-        "name": "carve-php",
-        "type": "vcs",
-        "url": "https://github.com/markup-carve/carve-php.git"
-    }]
+    }
 }

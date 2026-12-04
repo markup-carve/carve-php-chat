@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+## 0.2.0 - 2026-12-04
+
 ### Breaking
 
 - Port chat rendering and previews to Carve 0.2's public `Node` tree and output writer registry. Parse with `Carve::parse()` and register `ChatRenderer` through `Carve::writers()` for `Carve::writeTo()` (#31).
