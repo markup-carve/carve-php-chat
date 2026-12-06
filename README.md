@@ -1,5 +1,9 @@
 # Carve Chat Exporters
 
+[![CI](https://img.shields.io/github/actions/workflow/status/markup-carve/carve-php-chat/ci.yml?branch=main&label=CI)](https://github.com/markup-carve/carve-php-chat/actions/workflows/ci.yml)
+[![Packagist](https://img.shields.io/packagist/v/markup-carve/carve-php-chat)](https://packagist.org/packages/markup-carve/carve-php-chat)
+[![License](https://img.shields.io/github/license/markup-carve/carve-php-chat)](LICENSE)
+
 Render Carve 0.2 documents as WhatsApp, Slack, Telegram, Discord, or Signal messages. See the [Carve documentation](https://markup-carve.github.io/carve/).
 
 ## Install
