@@ -28,7 +28,3 @@ echo Carve::writeTo($writer->target(), $tree, [], $writers);
 For a loss report, call `$writer->renderResult($tree)`. Its result includes the message, losses, and style ranges. The [guide](docs/guide.md) covers flavor choices, includes, and secure previews.
 
 The 0.1 `ChatFlavor::toProfile()` method was removed in 0.2. Flavor definitions now configure the chat writer directly; choose a flavor through `FlavorRegistry` as above.
-
-## License
-
-[MIT](LICENSE).
