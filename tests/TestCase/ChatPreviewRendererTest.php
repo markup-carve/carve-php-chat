@@ -11,6 +11,14 @@ use PHPUnit\Framework\TestCase;
 
 final class ChatPreviewRendererTest extends TestCase
 {
+    public function testUnknownSnippetUseStaysLiteralInPreview(): void
+    {
+        $document = Carve::parse("Use {{ \$missing }}.\n");
+        $flavor = (new FlavorRegistry())->get('whatsapp');
+
+        self::assertSame('<p>Use {{ $missing }}.</p>', (new ChatPreviewRenderer($flavor))->render($document));
+    }
+
     /**
      * The same mark is styled where the target supports it and bare where it
      * does not - which is the whole point of showing a preview per flavor.

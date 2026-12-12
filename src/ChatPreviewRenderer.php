@@ -43,6 +43,10 @@ final class ChatPreviewRenderer
 
     private int $depth = 0;
 
+    private bool $needsResolvedView = false;
+
+    private bool $usingResolvedView = false;
+
     private XrefLabels $xrefLabels;
 
     /**
@@ -58,17 +62,25 @@ final class ChatPreviewRenderer
     public function render(Document|Node $document): string
     {
         $this->depth = 0;
+        $this->needsResolvedView = false;
+        $this->usingResolvedView = false;
         if ($this->flavor->output() === OutputMode::Ranges) {
             return $this->renderFromRanges((new ChatRenderer($this->flavor))->renderResult($document));
         }
 
         $typed = $document instanceof Document ? $document : TypedTree::fromInternal($document, null);
-        $view = Carve::renderView($typed)->tree();
-        $internal = TypedSources::internal($view);
-        $this->xrefLabels = $this->xrefCache[$typed] ?? new XrefLabels($view);
+        $this->xrefLabels = $this->xrefCache[$typed] ?? new XrefLabels($typed);
         $this->xrefCache[$typed] = $this->xrefLabels;
+        $html = trim($this->children(TypedSources::internal($typed)));
+        if (!$this->needsResolvedView) {
+            return $html;
+        }
 
-        return trim($this->children($internal));
+        $this->depth = 0;
+        $this->usingResolvedView = true;
+        $view = Carve::renderView($typed)->tree();
+
+        return trim($this->children(TypedSources::internal($view)));
     }
 
     private function renderFromRanges(ChatResult $result): string
@@ -228,6 +240,7 @@ final class ChatPreviewRenderer
             'smart_punctuation' => $this->escape((string)($node->f['glyph'] ?? '')),
             'xref' => $this->escape($this->xrefLabels->text($node)),
             'snippet_definition' => '',
+            'snippet_use' => $this->snippetUse($node),
             'paragraph' => '<p>' . $this->children($node) . '</p>',
             'heading' => $this->heading($node),
             'block_quote' => $this->quote($node),
@@ -244,6 +257,17 @@ final class ChatPreviewRenderer
             'raw_inline', 'raw_text' => $this->escape((string)($node->f['value'] ?? '')),
             default => $this->children($node),
         };
+    }
+
+    private function snippetUse(Node $node): string
+    {
+        if (!$this->usingResolvedView) {
+            $this->needsResolvedView = true;
+
+            return '';
+        }
+
+        return $this->escape('{{ $' . (string)($node->f['name'] ?? '') . ' }}');
     }
 
     private function heading(Node $node): string
