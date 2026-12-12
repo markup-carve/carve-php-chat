@@ -848,6 +848,12 @@ final class ChatRenderer implements OutputWriter
         if (in_array($node->type, ['text', 'escaped_text', 'code', 'raw_text'], true)) {
             return $this->value($node);
         }
+        if ($node->type === 'smart_punctuation') {
+            return $this->value($node);
+        }
+        if ($node->type === 'xref') {
+            return $this->xrefLabels->text($node);
+        }
         if (in_array($node->type, ['cell_wrap', 'soft_break'], true)) {
             return ' ';
         }

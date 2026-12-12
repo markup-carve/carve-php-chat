@@ -134,6 +134,15 @@ final class ChatRendererTest extends TestCase
         self::assertSame('<p><strong>Hello</strong></p><p>See Hello.</p>', (new ChatPreviewRenderer($whatsapp))->render($document));
     }
 
+    public function testTypedLeavesStayVisibleInFlattenedTableCells(): void
+    {
+        $document = Carve::parse("{#h}\n= Heading\n\n|= Value |\n| --> </#h> |\n");
+        $flavor = (new FlavorRegistry())->get('whatsapp');
+
+        self::assertStringContainsString('→ Heading', (new ChatRenderer($flavor))->render($document));
+        self::assertStringContainsString('→ Heading', (new ChatPreviewRenderer($flavor))->render($document));
+    }
+
     public function testRendererDepthContractIsPublic(): void
     {
         self::assertSame(512, ChatRenderer::MAX_RENDER_DEPTH);

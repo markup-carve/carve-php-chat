@@ -67,6 +67,11 @@ final class ChatPreviewRenderer
         if ($this->flavor->output() === OutputMode::Ranges) {
             return $this->renderFromRanges((new ChatRenderer($this->flavor))->renderResult($document));
         }
+        if ($document instanceof Node && $document->type !== 'document') {
+            $this->xrefLabels = new XrefLabels(Carve::parse(''));
+
+            return trim($this->children($document));
+        }
 
         $typed = $document instanceof Document ? $document : TypedTree::fromInternal($document, null);
         $this->xrefLabels = $this->xrefCache[$typed] ?? new XrefLabels($typed);
@@ -381,6 +386,12 @@ final class ChatPreviewRenderer
     {
         if (in_array($node->type, ['text', 'code', 'escaped_text'], true)) {
             return (string)($node->f['value'] ?? '');
+        }
+        if ($node->type === 'smart_punctuation') {
+            return (string)($node->f['glyph'] ?? '');
+        }
+        if ($node->type === 'xref') {
+            return $this->xrefLabels->text($node);
         }
         if ($node->type === 'cell_wrap') {
             return ' ';

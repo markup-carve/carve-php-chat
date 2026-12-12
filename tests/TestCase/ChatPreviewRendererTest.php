@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MarkupCarve\Chat\Test\TestCase;
 
 use MarkupCarve\Carve\Carve;
+use MarkupCarve\Carve\Node;
 use MarkupCarve\Chat\ChatPreviewRenderer;
 use MarkupCarve\Chat\FlavorRegistry;
 use PHPUnit\Framework\TestCase;
@@ -17,6 +18,16 @@ final class ChatPreviewRendererTest extends TestCase
         $flavor = (new FlavorRegistry())->get('whatsapp');
 
         self::assertSame('<p>Use {{ $missing }}.</p>', (new ChatPreviewRenderer($flavor))->render($document));
+    }
+
+    public function testInternalFragmentStillRendersItsChildren(): void
+    {
+        $text = new Node('text');
+        $text->f['value'] = 'hi';
+        $paragraph = new Node('paragraph', [$text]);
+        $flavor = (new FlavorRegistry())->get('whatsapp');
+
+        self::assertSame('hi', (new ChatPreviewRenderer($flavor))->render($paragraph));
     }
 
     /**
