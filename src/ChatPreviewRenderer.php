@@ -11,6 +11,7 @@ use MarkupCarve\Carve\Json\TreeEncoder;
 use MarkupCarve\Carve\Json\TypedSources;
 use MarkupCarve\Carve\Json\TypedTree;
 use MarkupCarve\Carve\Node;
+use MarkupCarve\Carve\Snippet\Expander as SnippetExpander;
 use WeakMap;
 
 final class ChatPreviewRenderer
@@ -43,11 +44,9 @@ final class ChatPreviewRenderer
 
     private int $depth = 0;
 
-    private bool $needsResolvedView = false;
-
-    private bool $usingResolvedView = false;
-
     private XrefLabels $xrefLabels;
+
+    private ?Document $fragmentDocument = null;
 
     /**
      * @var \WeakMap<\MarkupCarve\Carve\Ast\Node\Document, \MarkupCarve\Chat\XrefLabels>
@@ -62,13 +61,13 @@ final class ChatPreviewRenderer
     public function render(Document|Node $document): string
     {
         $this->depth = 0;
-        $this->needsResolvedView = false;
-        $this->usingResolvedView = false;
+        $this->fragmentDocument = null;
         if ($this->flavor->output() === OutputMode::Ranges) {
             return $this->renderFromRanges((new ChatRenderer($this->flavor))->renderResult($document));
         }
         if ($document instanceof Node && $document->type !== 'document') {
-            $this->xrefLabels = new XrefLabels(Carve::parse(''));
+            $this->fragmentDocument = Carve::parse('');
+            $this->xrefLabels = new XrefLabels($this->fragmentDocument);
 
             return trim($this->children($document));
         }
@@ -76,16 +75,10 @@ final class ChatPreviewRenderer
         $typed = $document instanceof Document ? $document : TypedTree::fromInternal($document, null);
         $this->xrefLabels = $this->xrefCache[$typed] ?? new XrefLabels($typed);
         $this->xrefCache[$typed] = $this->xrefLabels;
-        $html = trim($this->children(TypedSources::internal($typed)));
-        if (!$this->needsResolvedView) {
-            return $html;
-        }
+        $internal = TypedSources::internal($typed);
+        SnippetExpander::expand($internal, false);
 
-        $this->depth = 0;
-        $this->usingResolvedView = true;
-        $view = Carve::renderView($typed)->tree();
-
-        return trim($this->children(TypedSources::internal($view)));
+        return trim($this->children($internal));
     }
 
     private function renderFromRanges(ChatResult $result): string
@@ -266,12 +259,6 @@ final class ChatPreviewRenderer
 
     private function snippetUse(Node $node): string
     {
-        if (!$this->usingResolvedView) {
-            $this->needsResolvedView = true;
-
-            return '';
-        }
-
         return $this->escape('{{ $' . (string)($node->f['name'] ?? '') . ' }}');
     }
 
@@ -392,6 +379,9 @@ final class ChatPreviewRenderer
         }
         if ($node->type === 'xref') {
             return $this->xrefLabels->text($node);
+        }
+        if ($node->type === 'snippet_use') {
+            return '{{ $' . (string)($node->f['name'] ?? '') . ' }}';
         }
         if ($node->type === 'cell_wrap') {
             return ' ';

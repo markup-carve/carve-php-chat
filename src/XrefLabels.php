@@ -17,6 +17,7 @@ use MarkupCarve\Carve\Carve;
 use MarkupCarve\Carve\EngineOptions;
 use MarkupCarve\Carve\Html\Typed\TypedPlainText;
 use MarkupCarve\Carve\Html\Typed\TypedXrefs;
+use MarkupCarve\Carve\Html\Typed\UnsupportedNode;
 use MarkupCarve\Carve\Node;
 use WeakReference;
 
@@ -45,8 +46,7 @@ final class XrefLabels
     public function text(Node $xref): string
     {
         $key = (string)($xref->f['key'] ?? '');
-        $this->targets ??= $this->build();
-        $label = $this->targets->plain($key);
+        $label = $this->resolvedLabel($key);
         if ($label !== null) {
             return $label;
         }
@@ -54,15 +54,32 @@ final class XrefLabels
         return is_string($xref->f['href'] ?? null) ? $key : '</#' . $key . '>';
     }
 
-    private function build(): TypedXrefs
+    private function resolvedLabel(string $key): ?string
+    {
+        try {
+            $this->targets ??= $this->build(false);
+
+            return $this->targets->plain($key);
+        } catch (UnsupportedNode) {
+            $this->targets = $this->build(true);
+            try {
+                return $this->targets->plain($key);
+            } catch (UnsupportedNode) {
+                return null;
+            }
+        }
+    }
+
+    private function build(bool $withView): TypedXrefs
     {
         $document = $this->document->get();
         if (!$document instanceof Document) {
             throw new LogicException('The cross-reference document is no longer available.');
         }
-        $view = Carve::renderView($document)->tree();
-        $this->collect($view);
-        $targets = $view->withChildren($this->blocks);
+        $source = $withView ? Carve::renderView($document)->tree() : $document;
+        $this->blocks = [];
+        $this->collect($source);
+        $targets = $source->withChildren($this->blocks);
 
         return new TypedXrefs($targets, new EngineOptions(), new TypedPlainText(false, null));
     }

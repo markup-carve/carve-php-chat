@@ -30,6 +30,14 @@ final class ChatPreviewRendererTest extends TestCase
         self::assertSame('hi', (new ChatPreviewRenderer($flavor))->render($paragraph));
     }
 
+    public function testSnippetUseInTableCellExpandsWithoutDefinitionLeak(): void
+    {
+        $document = Carve::parse('{$x}: Hello' . "\n\n|= Value |\n| {{ \$x }} |\n");
+        $flavor = (new FlavorRegistry())->get('whatsapp');
+
+        self::assertSame("<pre><code>Value\nHello</code></pre>", (new ChatPreviewRenderer($flavor))->render($document));
+    }
+
     /**
      * The same mark is styled where the target supports it and bare where it
      * does not - which is the whole point of showing a preview per flavor.
