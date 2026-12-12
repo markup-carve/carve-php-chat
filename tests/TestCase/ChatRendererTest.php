@@ -102,11 +102,11 @@ final class ChatRendererTest extends TestCase
 
     public function testTypedCrossReferenceLookupIgnoresUnrelatedSnippetDefinitions(): void
     {
-        $document = Carve::parse('{$name}: World' . "\n\n{#h}\n= Hello\n\nSee </#h>.\n");
+        $document = Carve::parse('{$name}: World' . "\n\n{#h}\n= Hello {{ \$name }}\n\nSee </#h>.\n");
         $whatsapp = (new FlavorRegistry())->get('whatsapp');
 
-        self::assertStringContainsString('See Hello.', (new ChatRenderer($whatsapp))->render($document));
-        self::assertStringContainsString('See Hello.', (new ChatPreviewRenderer($whatsapp))->render($document));
+        self::assertStringContainsString('See Hello World.', (new ChatRenderer($whatsapp))->render($document));
+        self::assertStringContainsString('See Hello World.', (new ChatPreviewRenderer($whatsapp))->render($document));
     }
 
     public function testRendererDepthContractIsPublic(): void
