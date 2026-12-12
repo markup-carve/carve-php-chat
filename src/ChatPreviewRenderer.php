@@ -11,6 +11,7 @@ use MarkupCarve\Carve\Json\TreeEncoder;
 use MarkupCarve\Carve\Json\TypedSources;
 use MarkupCarve\Carve\Json\TypedTree;
 use MarkupCarve\Carve\Node;
+use WeakMap;
 
 final class ChatPreviewRenderer
 {
@@ -44,15 +45,23 @@ final class ChatPreviewRenderer
 
     private XrefLabels $xrefLabels;
 
+    /**
+     * @var \WeakMap<\MarkupCarve\Carve\Ast\Node\Document, \MarkupCarve\Chat\XrefLabels>
+     */
+    private WeakMap $xrefCache;
+
     public function __construct(private readonly ChatFlavor $flavor)
     {
+        $this->xrefCache = new WeakMap();
     }
 
     public function render(Document|Node $document): string
     {
         $this->depth = 0;
         $internal = $document instanceof Document ? TypedSources::internal($document) : $document;
-        $this->xrefLabels = new XrefLabels($document instanceof Document ? $document : TypedTree::fromInternal($document, null));
+        $typed = $document instanceof Document ? $document : TypedTree::fromInternal($document, null);
+        $this->xrefLabels = $this->xrefCache[$typed] ?? new XrefLabels($typed);
+        $this->xrefCache[$typed] = $this->xrefLabels;
         if ($this->flavor->output() === OutputMode::Ranges) {
             return $this->renderFromRanges((new ChatRenderer($this->flavor))->renderResult($document));
         }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MarkupCarve\Chat;
 
+use LogicException;
 use MarkupCarve\Carve\Ast\Node as AstNode;
 use MarkupCarve\Carve\Ast\Node\BlockQuote;
 use MarkupCarve\Carve\Ast\Node\CodeBlock;
@@ -17,6 +18,7 @@ use MarkupCarve\Carve\EngineOptions;
 use MarkupCarve\Carve\Html\Typed\TypedPlainText;
 use MarkupCarve\Carve\Html\Typed\TypedXrefs;
 use MarkupCarve\Carve\Node;
+use WeakReference;
 
 /**
  * The engine's resolved target text for childless cross-reference leaves.
@@ -30,8 +32,14 @@ final class XrefLabels
      */
     private array $blocks = [];
 
-    public function __construct(private readonly Document $document)
+    /**
+     * @var \WeakReference<\MarkupCarve\Carve\Ast\Node\Document>
+     */
+    private WeakReference $document;
+
+    public function __construct(Document $document)
     {
+        $this->document = WeakReference::create($document);
     }
 
     public function text(Node $xref): string
@@ -48,7 +56,11 @@ final class XrefLabels
 
     private function build(): TypedXrefs
     {
-        $view = Carve::renderView($this->document)->tree();
+        $document = $this->document->get();
+        if (!$document instanceof Document) {
+            throw new LogicException('The cross-reference document is no longer available.');
+        }
+        $view = Carve::renderView($document)->tree();
         $this->collect($view);
         $targets = $view->withChildren($this->blocks);
 

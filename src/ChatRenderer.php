@@ -17,6 +17,7 @@ use MarkupCarve\Carve\Options;
 use MarkupCarve\Carve\Output\OutputWriter;
 use MarkupCarve\Carve\Snippet\Expander as SnippetExpander;
 use Normalizer;
+use WeakMap;
 
 final class ChatRenderer implements OutputWriter
 {
@@ -117,6 +118,11 @@ final class ChatRenderer implements OutputWriter
     private XrefLabels $xrefLabels;
 
     /**
+     * @var \WeakMap<\MarkupCarve\Carve\Ast\Node\Document, \MarkupCarve\Chat\XrefLabels>
+     */
+    private WeakMap $xrefCache;
+
+    /**
      * @var array
      */
     /**
@@ -136,6 +142,7 @@ final class ChatRenderer implements OutputWriter
 
     public function __construct(private readonly ChatFlavor $flavor)
     {
+        $this->xrefCache = new WeakMap();
     }
 
     public function target(): string
@@ -157,7 +164,8 @@ final class ChatRenderer implements OutputWriter
     {
         $typedDocument = $document instanceof Document ? $document : TypedTree::fromInternal($document, null);
         $document = $document instanceof Document ? TypedSources::internal($document) : $document;
-        $this->xrefLabels = new XrefLabels($typedDocument);
+        $this->xrefLabels = $this->xrefCache[$typedDocument] ?? new XrefLabels($typedDocument);
+        $this->xrefCache[$typedDocument] = $this->xrefLabels;
         $this->losses = $this->appendix = $this->footnoteSlots = [];
         $this->styleNames = $this->styleData = [];
         $this->markerId = $this->depth = $this->listDepth = 0;
