@@ -68,6 +68,22 @@ final class ChatRendererTest extends TestCase
         }
     }
 
+    public function testTypedCrossReferenceLabelsNormalizeIdsAndDerivedText(): void
+    {
+        $document = Carve::parse(
+            "{#h}\n= See <https://example.com>\n\n"
+            . "{#tbl}\n|= Item |= Qty |\n| A | 1 |\n^ Table#: Inventory\n\n"
+            . "Read </#h> and </#tbl>.\n",
+        );
+        $whatsapp = (new FlavorRegistry())->get('whatsapp');
+        self::assertStringContainsString('Read See https://example.com and Table 1.', (new ChatRenderer($whatsapp))->render($document));
+        self::assertStringContainsString('Read See https://example.com and Table 1.', (new ChatPreviewRenderer($whatsapp))->render($document));
+
+        $unicode = Carve::parse("= Café\n\nRead </#Cafe\u{301}>.\n");
+        self::assertStringContainsString('Read Café.', (new ChatRenderer($whatsapp))->render($unicode));
+        self::assertStringContainsString('Read Café.', (new ChatPreviewRenderer($whatsapp))->render($unicode));
+    }
+
     public function testRendererDepthContractIsPublic(): void
     {
         self::assertSame(512, ChatRenderer::MAX_RENDER_DEPTH);
