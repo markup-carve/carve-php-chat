@@ -155,9 +155,9 @@ final class ChatRenderer implements OutputWriter
 
     public function renderResult(Document|Node $document, ?string $sourceFile = null): ChatResult
     {
-        $typedDocument = $document;
+        $typedDocument = $document instanceof Document ? $document : TypedTree::fromInternal($document, null);
         $document = $document instanceof Document ? TypedSources::internal($document) : $document;
-        $this->xrefLabels = new XrefLabels($document);
+        $this->xrefLabels = new XrefLabels($typedDocument);
         $this->losses = $this->appendix = $this->footnoteSlots = [];
         $this->styleNames = $this->styleData = [];
         $this->markerId = $this->depth = $this->listDepth = 0;
@@ -169,7 +169,7 @@ final class ChatRenderer implements OutputWriter
         $sourceBytes = $document->f['srcByteLength'] ?? 0;
         $this->snippetByteBudget = max(self::SNIPPET_TEXT_BYTES, (is_int($sourceBytes) ? $sourceBytes : 0) * 8);
         $this->collectSnippets($document->children ?? [], [0]);
-        $this->indexPositions($document, json_decode(Carve::encodeTree($typedDocument instanceof Document ? $typedDocument : TypedTree::fromInternal($typedDocument, null)), true), $sourceFile);
+        $this->indexPositions($document, json_decode(Carve::encodeTree($typedDocument), true), $sourceFile);
         $text = $this->renderNode($document);
         if ($this->appendix !== []) {
             ksort($this->appendix);

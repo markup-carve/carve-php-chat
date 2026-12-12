@@ -52,7 +52,7 @@ final class ChatPreviewRenderer
     {
         $this->depth = 0;
         $internal = $document instanceof Document ? TypedSources::internal($document) : $document;
-        $this->xrefLabels = new XrefLabels($internal);
+        $this->xrefLabels = new XrefLabels($document instanceof Document ? $document : TypedTree::fromInternal($document, null));
         if ($this->flavor->output() === OutputMode::Ranges) {
             return $this->renderFromRanges((new ChatRenderer($this->flavor))->renderResult($document));
         }
