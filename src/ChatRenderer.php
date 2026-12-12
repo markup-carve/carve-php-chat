@@ -114,6 +114,8 @@ final class ChatRenderer implements OutputWriter
      */
     private array $headings = [];
 
+    private XrefLabels $xrefLabels;
+
     /**
      * @var array
      */
@@ -155,6 +157,7 @@ final class ChatRenderer implements OutputWriter
     {
         $typedDocument = $document;
         $document = $document instanceof Document ? TypedSources::internal($document) : $document;
+        $this->xrefLabels = new XrefLabels($document);
         $this->losses = $this->appendix = $this->footnoteSlots = [];
         $this->styleNames = $this->styleData = [];
         $this->markerId = $this->depth = $this->listDepth = 0;
@@ -308,6 +311,7 @@ final class ChatRenderer implements OutputWriter
             'table_head', 'table_body', 'table_foot', 'cell_paragraph', 'table_cell', 'table_row', 'list_item' => $this->children($node),
             'block_extension' => $this->extension($node),
             'leaf_extension' => $this->children($node) . "\n\n",
+            'xref' => $this->escapeText($this->xrefLabels->text($node)),
             default => $this->children($node),
         };
     }

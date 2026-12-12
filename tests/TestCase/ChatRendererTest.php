@@ -36,6 +36,22 @@ final class ChatRendererTest extends TestCase
         self::assertSame('<p>→ ⇔ &lt;=&gt;</p>', (new ChatPreviewRenderer($whatsapp))->render($document));
     }
 
+    public function testTypedCrossReferenceKeepsTargetTextOrSource(): void
+    {
+        $document = Carve::parse("{#sample}\n= Hello\n\nSee </#sample> and </#missing>.\n");
+        $registry = new FlavorRegistry();
+
+        foreach ($registry->ids() as $id) {
+            $flavor = $registry->get($id);
+            self::assertStringContainsString('See Hello and ', (new ChatRenderer($flavor))->render($document), $id);
+            self::assertStringContainsString('See Hello and ', (new ChatPreviewRenderer($flavor))->render($document), $id);
+        }
+
+        $whatsapp = $registry->get('whatsapp');
+        self::assertSame("*Hello*\n\nSee Hello and </#missing>.\n", (new ChatRenderer($whatsapp))->render($document));
+        self::assertSame('<p><strong>Hello</strong></p><p>See Hello and &lt;/#missing&gt;.</p>', (new ChatPreviewRenderer($whatsapp))->render($document));
+    }
+
     public function testRendererDepthContractIsPublic(): void
     {
         self::assertSame(512, ChatRenderer::MAX_RENDER_DEPTH);
