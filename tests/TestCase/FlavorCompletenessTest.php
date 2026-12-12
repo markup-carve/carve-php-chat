@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace MarkupCarve\Chat\Test\TestCase;
 
+use MarkupCarve\Carve\Ast\Node;
 use MarkupCarve\Carve\Carve;
-use MarkupCarve\Carve\Node;
 use MarkupCarve\Chat\ChatFlavor;
 use MarkupCarve\Chat\FlavorRegistry;
 use PHPUnit\Framework\TestCase;
@@ -36,8 +36,7 @@ final class FlavorCompletenessTest extends TestCase
 
     public function testBundledFlavorsCoverNodeTypesThatHaveNoConstant(): void
     {
-        // AST 2.0 uses one public Node class. Its schema inventory replaces the
-        // 0.1 NodeType constant and subclass checks (C2-A-021).
+        // The AST schema inventory covers every node kind the flavors handle.
         $types = ChatFlavor::knownNodeTypes();
         sort($types);
         $schema = $this->schemaTypes();

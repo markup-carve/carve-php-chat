@@ -4,9 +4,14 @@ declare(strict_types=1);
 
 namespace MarkupCarve\Chat\Test\TestCase;
 
+use MarkupCarve\Carve\Ast\Node\Document;
 use MarkupCarve\Carve\Carve;
 use MarkupCarve\Carve\Extension\Tabs;
+use MarkupCarve\Carve\Include\IncludeRequest;
+use MarkupCarve\Carve\Include\IncludeResponse;
 use MarkupCarve\Carve\Node;
+use MarkupCarve\Carve\Option\Includes;
+use MarkupCarve\Carve\Options;
 use MarkupCarve\Chat\ChatPreviewRenderer;
 use MarkupCarve\Chat\ChatRenderer;
 use MarkupCarve\Chat\FlavorRegistry;
@@ -40,12 +45,9 @@ final class ChatRendererTest extends TestCase
 
     public function testSnippetDefinedInAnIncludeInsideAListResolves(): void
     {
-        $document = Carve::parse("- {{ a.crv }}\n\n" . 'Use {{ $v }}.' . "\n", [
-
-            'includes' => [
-                'resolver' => static fn (array $request): array => ['text' => '{$v}: value' . "\n", 'id' => $request['path']],
-            ],
-        ]);
+        $document = Carve::parse("- {{ a.crv }}\n\n" . 'Use {{ $v }}.' . "\n", new Options(includes: new Includes(
+            static fn (IncludeRequest $request): IncludeResponse => new IncludeResponse(text: '{$v}: value' . "\n", id: $request->path),
+        )));
 
         self::assertSame(
             "- \n\nUse value.\n",
@@ -110,15 +112,9 @@ final class ChatRendererTest extends TestCase
 
     public function testSnippetFromAnIncludeUsesThatFilesReference(): void
     {
-        $document = Carve::parse("[ref]: https://main.example\n\n{{ part.crv }}\n\n" . 'Use {{ $x }}.' . "\n", [
-
-            'includes' => [
-                'resolver' => static fn (array $request): array => [
-                    'text' => '{$x}: [label][ref]' . "\n\n[ref]: https://part.example\n",
-                    'id' => $request['path'],
-                ],
-            ],
-        ]);
+        $document = Carve::parse("[ref]: https://main.example\n\n{{ part.crv }}\n\n" . 'Use {{ $x }}.' . "\n", new Options(includes: new Includes(
+            static fn (IncludeRequest $request): IncludeResponse => new IncludeResponse(text: '{$x}: [label][ref]' . "\n\n[ref]: https://part.example\n", id: $request->path),
+        )));
 
         self::assertStringContainsString(
             'Use <https://part.example|label>.',
@@ -501,7 +497,7 @@ final class ChatRendererTest extends TestCase
     {
         $source = ":::: tabs\n::: tab \"First Tab\"\nFirst body.\n:::\n::: tab \"Second Tab\"\nSecond body.\n:::\n::::\n";
 
-        $rendered = (new ChatRenderer((new FlavorRegistry())->get('whatsapp')))->render(Carve::parse($source, ['extensions' => Tabs::extensions()]));
+        $rendered = (new ChatRenderer((new FlavorRegistry())->get('whatsapp')))->render(Carve::parse($source, new Options(extensions: [Tabs::bundle()])));
 
         self::assertSame("First Tab:\nFirst body.\n\nSecond Tab:\nSecond body.\n", $rendered);
     }
@@ -607,7 +603,7 @@ final class ChatRendererTest extends TestCase
         return $cases;
     }
 
-    private function richDocument(): Node
+    private function richDocument(): Document
     {
         // U-055 and U-066: native table headers and braced strike.
         return Carve::parse("# Title\n\nHello /em/ *strong* {~strike~} `a*b` [site](https://example.com).\n\n- one\n- two\n\n> quoted\n\n![logo](https://example.com/logo.png)\n\n|= A |= B |\n| 1 | 2 |\n\n[^1]: note\n");

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MarkupCarve\Chat\Test\TestCase;
 
 use MarkupCarve\Carve\Carve;
+use MarkupCarve\Carve\Options;
 use MarkupCarve\Chat\ChatPreviewRenderer;
 use MarkupCarve\Chat\ChatRenderer;
 use MarkupCarve\Chat\FlavorRegistry;
@@ -20,7 +21,7 @@ final class PortedApiTest extends TestCase
         $registry = Carve::writers()->register($writer);
 
         self::assertSame('chat-slack', $writer->target());
-        self::assertSame("Hi *there*.\n", Carve::writeTo($writer->target(), $tree, [], $registry));
+        self::assertSame("Hi *there*.\n", Carve::writeTo($writer->target(), $tree, new Options(), $registry));
         self::assertSame('<p>Hi <strong>there</strong>.</p>', (new ChatPreviewRenderer($flavor))->render($tree));
     }
 

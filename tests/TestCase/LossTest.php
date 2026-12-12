@@ -4,9 +4,14 @@ declare(strict_types=1);
 
 namespace MarkupCarve\Chat\Test\TestCase;
 
+use MarkupCarve\Carve\Ast\Node\Document;
 use MarkupCarve\Carve\Carve;
+use MarkupCarve\Carve\Include\IncludeFailure;
+use MarkupCarve\Carve\Include\IncludeRequest;
 use MarkupCarve\Carve\Include\IncludeResolver;
-use MarkupCarve\Carve\Node;
+use MarkupCarve\Carve\Include\IncludeResponse;
+use MarkupCarve\Carve\Option\Includes;
+use MarkupCarve\Carve\Options;
 use MarkupCarve\Chat\ChatRenderer;
 use MarkupCarve\Chat\Fallback;
 use MarkupCarve\Chat\FlavorRegistry;
@@ -90,15 +95,15 @@ final class LossTest extends TestCase
     public function testLossFromIncludedContentNamesTheIncludedFile(): void
     {
         $resolver = new class implements IncludeResolver {
-            public function resolve(array $request): array
+            public function resolve(IncludeRequest $request): IncludeResponse
             {
-                return $request['path'] === 'part.crv'
-                    ? ['text' => "x\n\n***\n", 'id' => 'part.crv']
-                    : ['error' => 'not_found'];
+                return $request->path === 'part.crv'
+                    ? new IncludeResponse(text: "x\n\n***\n", id: 'part.crv')
+                    : new IncludeResponse(failure: IncludeFailure::NotFound);
             }
         };
         $source = "a\n\n{{ part.crv }}\n";
-        $document = Carve::parse($source, ['includes' => ['resolver' => $resolver, 'file' => 'main.crv']]);
+        $document = Carve::parse($source, new Options(includes: new Includes($resolver, file: 'main.crv')));
 
         $loss = (new ChatRenderer((new FlavorRegistry())->get('slack')))->renderResult($document, 'main.crv')->losses[0];
 
@@ -108,7 +113,7 @@ final class LossTest extends TestCase
         self::assertSame([['file' => 'main.crv', 'line' => 3, 'column' => 1]], $loss->includedBy);
     }
 
-    private function linkDocument(): Node
+    private function linkDocument(): Document
     {
         return Carve::parse('[site](https://example.com)');
     }

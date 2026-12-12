@@ -5,10 +5,15 @@ declare(strict_types=1);
 namespace MarkupCarve\Chat;
 
 use Closure;
+use MarkupCarve\Carve\Ast\Node\Document;
+use MarkupCarve\Carve\Ast\Node\Table;
 use MarkupCarve\Carve\Attrs;
 use MarkupCarve\Carve\Carve;
+use MarkupCarve\Carve\Json\TreeEncoder;
+use MarkupCarve\Carve\Json\TypedSources;
+use MarkupCarve\Carve\Json\TypedTree;
 use MarkupCarve\Carve\Node;
-use MarkupCarve\Carve\OptionError;
+use MarkupCarve\Carve\Options;
 use MarkupCarve\Carve\Output\OutputWriter;
 use MarkupCarve\Carve\Snippet\Expander as SnippetExpander;
 use Normalizer;
@@ -136,22 +141,20 @@ final class ChatRenderer implements OutputWriter
         return 'chat-' . $this->flavor->id();
     }
 
-    public function write(Node $tree, array $options = []): string
+    public function write(Document $tree, ?Options $options = null): string
     {
-        if (array_diff(array_keys($options), ['sourceFile']) !== []) {
-            throw new OptionError('chat writer takes no options');
-        }
-
-        return $this->render($tree, $options['sourceFile'] ?? null);
+        return $this->render($tree, $options?->includes?->file);
     }
 
-    public function render(Node $document, ?string $sourceFile = null): string
+    public function render(Document|Node $document, ?string $sourceFile = null): string
     {
         return $this->renderResult($document, $sourceFile)->text;
     }
 
-    public function renderResult(Node $document, ?string $sourceFile = null): ChatResult
+    public function renderResult(Document|Node $document, ?string $sourceFile = null): ChatResult
     {
+        $typedDocument = $document;
+        $document = $document instanceof Document ? TypedSources::internal($document) : $document;
         $this->losses = $this->appendix = $this->footnoteSlots = [];
         $this->styleNames = $this->styleData = [];
         $this->markerId = $this->depth = $this->listDepth = 0;
@@ -163,7 +166,7 @@ final class ChatRenderer implements OutputWriter
         $sourceBytes = $document->f['srcByteLength'] ?? 0;
         $this->snippetByteBudget = max(self::SNIPPET_TEXT_BYTES, (is_int($sourceBytes) ? $sourceBytes : 0) * 8);
         $this->collectSnippets($document->children ?? [], [0]);
-        $this->indexPositions($document, json_decode(Carve::encodeTree($document), true), $sourceFile);
+        $this->indexPositions($document, json_decode(Carve::encodeTree($typedDocument instanceof Document ? $typedDocument : TypedTree::fromInternal($typedDocument, null)), true), $sourceFile);
         $text = $this->renderNode($document);
         if ($this->appendix !== []) {
             ksort($this->appendix);
@@ -791,11 +794,15 @@ final class ChatRenderer implements OutputWriter
 
     private function table(Node $node): string
     {
+        $table = TypedTree::fromEncoded((new TreeEncoder())->encode($node, null));
+        if (!$table instanceof Table) {
+            return '';
+        }
         $rows = [];
-        foreach (Carve::tableGrid($node) as $row) {
+        foreach (Carve::tableGrid($table) as $row) {
             $cells = [];
-            foreach ($row['cells'] as $cell) {
-                $cells[] = $cell === null ? '' : trim($this->plain($cell));
+            foreach ($row->cells as $cell) {
+                $cells[] = $cell === null ? '' : trim($this->plain(TypedTree::toInternal($cell)));
             }
             $rows[] = $cells;
         }
