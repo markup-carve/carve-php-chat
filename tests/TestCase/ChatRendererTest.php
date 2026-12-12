@@ -20,6 +20,129 @@ use PHPUnit\Framework\TestCase;
 
 final class ChatRendererTest extends TestCase
 {
+    public function testTypedSmartPunctuationAppearsInEveryFlavorAndPreview(): void
+    {
+        $document = Carve::parse("--> <==> <=>\n");
+        $registry = new FlavorRegistry();
+
+        foreach ($registry->ids() as $id) {
+            $flavor = $registry->get($id);
+            self::assertStringContainsString('→ ⇔', (new ChatRenderer($flavor))->render($document), $id);
+            self::assertStringContainsString('→ ⇔', (new ChatPreviewRenderer($flavor))->render($document), $id);
+        }
+
+        $whatsapp = $registry->get('whatsapp');
+        self::assertSame("→ ⇔ <=>\n", (new ChatRenderer($whatsapp))->render($document));
+        self::assertSame('<p>→ ⇔ &lt;=&gt;</p>', (new ChatPreviewRenderer($whatsapp))->render($document));
+    }
+
+    public function testTypedCrossReferenceKeepsTargetTextOrSource(): void
+    {
+        $document = Carve::parse("{#sample}\n= Hello\n\nSee </#sample> and </#missing>.\n");
+        $registry = new FlavorRegistry();
+
+        foreach ($registry->ids() as $id) {
+            $flavor = $registry->get($id);
+            self::assertStringContainsString('See Hello and ', (new ChatRenderer($flavor))->render($document), $id);
+            self::assertStringContainsString('See Hello and ', (new ChatPreviewRenderer($flavor))->render($document), $id);
+        }
+
+        $whatsapp = $registry->get('whatsapp');
+        self::assertSame("*Hello*\n\nSee Hello and </#missing>.\n", (new ChatRenderer($whatsapp))->render($document));
+        self::assertSame('<p><strong>Hello</strong></p><p>See Hello and &lt;/#missing&gt;.</p>', (new ChatPreviewRenderer($whatsapp))->render($document));
+    }
+
+    public function testTypedCrossReferencesKeepCaptionAndImageHeadingText(): void
+    {
+        $document = Carve::parse(
+            "{#animal}\n= See ![Cat](cat.png)\n\n"
+            . "{#tbl}\n|= Item |= Qty |\n| A | 1 |\n^ Table #: Inventory\n\n"
+            . "Read </#animal> and </#tbl>.\n",
+        );
+        $registry = new FlavorRegistry();
+
+        foreach ($registry->ids() as $id) {
+            $flavor = $registry->get($id);
+            self::assertStringContainsString('See Cat and Table 1.', (new ChatRenderer($flavor))->render($document), $id);
+            self::assertStringContainsString('See Cat and Table 1.', (new ChatPreviewRenderer($flavor))->render($document), $id);
+        }
+    }
+
+    public function testTypedCrossReferenceLabelsNormalizeIdsAndDerivedText(): void
+    {
+        $document = Carve::parse(
+            "{#h}\n= See <https://example.com>\n\n"
+            . "{#tbl}\n|= Item |= Qty |\n| A | 1 |\n^ Table#: Inventory\n\n"
+            . "Read </#h> and </#tbl>.\n",
+        );
+        $whatsapp = (new FlavorRegistry())->get('whatsapp');
+        self::assertStringContainsString('Read See https://example.com and Table 1.', (new ChatRenderer($whatsapp))->render($document));
+        self::assertStringContainsString('Read See https://example.com and Table 1.', (new ChatPreviewRenderer($whatsapp))->render($document));
+
+        $unicode = Carve::parse("= Café\n\nRead </#Cafe\u{301}>.\n");
+        self::assertStringContainsString('Read Café.', (new ChatRenderer($whatsapp))->render($unicode));
+        self::assertStringContainsString('Read Café.', (new ChatPreviewRenderer($whatsapp))->render($unicode));
+    }
+
+    public function testTypedCrossReferencesKeepPanelNumbersAndNonBreakingSpaces(): void
+    {
+        $registry = new FlavorRegistry();
+        $whatsapp = $registry->get('whatsapp');
+        $panel = Carve::parse(
+            "{#group}\n::: figure\n{#panel}\n|= A |\n| 1 |\n:::\n"
+            . "^ Figure #: Caption\n\nSee </#group> and </#panel>.\n",
+        );
+        self::assertStringContainsString('See Figure 1 and Figure 1a.', (new ChatRenderer($whatsapp))->render($panel));
+        self::assertStringContainsString('See Figure 1 and Figure 1a.', (new ChatPreviewRenderer($whatsapp))->render($panel));
+
+        $space = Carve::parse("{#h}\n= A\\ B\n\nSee </#h>.\n");
+        self::assertStringContainsString("See A\u{00A0}B.", (new ChatRenderer($whatsapp))->render($space));
+        self::assertStringContainsString("See A\u{00A0}B.", (new ChatPreviewRenderer($whatsapp))->render($space));
+    }
+
+    public function testTypedCrossReferenceLookupIgnoresUnrelatedSnippetDefinitions(): void
+    {
+        $document = Carve::parse('{$name}: World' . "\n\n{#h}\n= Hello {{ \$name }}\n\nSee </#h>.\n");
+        $whatsapp = (new FlavorRegistry())->get('whatsapp');
+
+        self::assertStringContainsString('See Hello World.', (new ChatRenderer($whatsapp))->render($document));
+        self::assertStringContainsString('See Hello World.', (new ChatPreviewRenderer($whatsapp))->render($document));
+    }
+
+    public function testTypedCrossReferenceCacheFollowsTheDocument(): void
+    {
+        $flavor = (new FlavorRegistry())->get('whatsapp');
+        $writer = new ChatRenderer($flavor);
+        $preview = new ChatPreviewRenderer($flavor);
+        $first = Carve::parse("{#h}\n= One\n\nSee </#h>.\n");
+        $second = Carve::parse("{#h}\n= Two\n\nSee </#h>.\n");
+
+        self::assertStringContainsString('See One.', $writer->render($first));
+        self::assertStringContainsString('See One.', $writer->render($first));
+        self::assertStringContainsString('See Two.', $writer->render($second));
+        self::assertStringContainsString('See One.', $preview->render($first));
+        self::assertStringContainsString('See One.', $preview->render($first));
+        self::assertStringContainsString('See Two.', $preview->render($second));
+    }
+
+    public function testTypedCrossReferenceInSnippetResolvesAtUse(): void
+    {
+        $document = Carve::parse('{$ref}: </#h>' . "\n\n{#h}\n= Hello\n\nSee {{ \$ref }}.\n");
+        $whatsapp = (new FlavorRegistry())->get('whatsapp');
+
+        self::assertStringContainsString('See Hello.', (new ChatRenderer($whatsapp))->render($document));
+        self::assertSame('<p><strong>Hello</strong></p><p>See Hello.</p>', (new ChatPreviewRenderer($whatsapp))->render($document));
+    }
+
+    public function testTypedLeavesStayVisibleInFlattenedTableCells(): void
+    {
+        $document = Carve::parse("{#h}\n= Heading\n\n|= Value |\n| --> </#h> |\n");
+        $flavor = (new FlavorRegistry())->get('whatsapp');
+
+        self::assertStringContainsString('→ Heading', (new ChatRenderer($flavor))->render($document));
+        self::assertStringContainsString('→ Heading', (new ChatPreviewRenderer($flavor))->render($document));
+    }
+
     public function testRendererDepthContractIsPublic(): void
     {
         self::assertSame(512, ChatRenderer::MAX_RENDER_DEPTH);

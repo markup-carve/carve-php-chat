@@ -5,12 +5,53 @@ declare(strict_types=1);
 namespace MarkupCarve\Chat\Test\TestCase;
 
 use MarkupCarve\Carve\Carve;
+use MarkupCarve\Carve\Node;
 use MarkupCarve\Chat\ChatPreviewRenderer;
+use MarkupCarve\Chat\ChatRenderer;
 use MarkupCarve\Chat\FlavorRegistry;
 use PHPUnit\Framework\TestCase;
 
 final class ChatPreviewRendererTest extends TestCase
 {
+    public function testUnknownSnippetUseStaysLiteralInPreview(): void
+    {
+        $document = Carve::parse("Use {{ \$missing }}.\n");
+        $flavor = (new FlavorRegistry())->get('whatsapp');
+
+        self::assertSame('<p>Use {{ $missing }}.</p>', (new ChatPreviewRenderer($flavor))->render($document));
+    }
+
+    public function testInternalFragmentStillRendersItsChildren(): void
+    {
+        $text = new Node('text');
+        $text->f['value'] = 'hi';
+        $paragraph = new Node('paragraph', [$text]);
+        $flavor = (new FlavorRegistry())->get('whatsapp');
+
+        self::assertSame('hi', (new ChatPreviewRenderer($flavor))->render($paragraph));
+    }
+
+    public function testSnippetUseInTableCellExpandsWithoutDefinitionLeak(): void
+    {
+        $document = Carve::parse('{$x}: Hello' . "\n\n|= Value |\n| {{ \$x }} |\n");
+        $flavor = (new FlavorRegistry())->get('whatsapp');
+
+        self::assertSame("<pre><code>Value\nHello</code></pre>", (new ChatPreviewRenderer($flavor))->render($document));
+    }
+
+    public function testPreviewResolvesSnippetLinksWithoutChangingLaterMessage(): void
+    {
+        $document = Carve::parse('{$x}: [label][ref]' . "\n\nUse {{ \$x }}.\n\n[ref]: https://example.com\n");
+        $flavor = (new FlavorRegistry())->get('slack');
+        $message = new ChatRenderer($flavor);
+        $preview = new ChatPreviewRenderer($flavor);
+
+        self::assertSame("Use <https://example.com|label>.\n", $message->render($document));
+        self::assertSame('<p>Use <a href="https://example.com" rel="nofollow noopener" target="_blank">label</a>.</p>', $preview->render($document));
+        self::assertSame("Use <https://example.com|label>.\n", $message->render($document));
+        self::assertSame('<p>Use <a href="https://example.com" rel="nofollow noopener" target="_blank">label</a>.</p>', $preview->render($document));
+    }
+
     /**
      * The same mark is styled where the target supports it and bare where it
      * does not - which is the whole point of showing a preview per flavor.

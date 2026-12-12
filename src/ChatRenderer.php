@@ -17,6 +17,7 @@ use MarkupCarve\Carve\Options;
 use MarkupCarve\Carve\Output\OutputWriter;
 use MarkupCarve\Carve\Snippet\Expander as SnippetExpander;
 use Normalizer;
+use WeakMap;
 
 final class ChatRenderer implements OutputWriter
 {
@@ -114,6 +115,13 @@ final class ChatRenderer implements OutputWriter
      */
     private array $headings = [];
 
+    private XrefLabels $xrefLabels;
+
+    /**
+     * @var \WeakMap<\MarkupCarve\Carve\Ast\Node\Document, \MarkupCarve\Chat\XrefLabels>
+     */
+    private WeakMap $xrefCache;
+
     /**
      * @var array
      */
@@ -134,6 +142,7 @@ final class ChatRenderer implements OutputWriter
 
     public function __construct(private readonly ChatFlavor $flavor)
     {
+        $this->xrefCache = new WeakMap();
     }
 
     public function target(): string
@@ -153,8 +162,10 @@ final class ChatRenderer implements OutputWriter
 
     public function renderResult(Document|Node $document, ?string $sourceFile = null): ChatResult
     {
-        $typedDocument = $document;
+        $typedDocument = $document instanceof Document ? $document : TypedTree::fromInternal($document, null);
         $document = $document instanceof Document ? TypedSources::internal($document) : $document;
+        $this->xrefLabels = $this->xrefCache[$typedDocument] ?? new XrefLabels($typedDocument);
+        $this->xrefCache[$typedDocument] = $this->xrefLabels;
         $this->losses = $this->appendix = $this->footnoteSlots = [];
         $this->styleNames = $this->styleData = [];
         $this->markerId = $this->depth = $this->listDepth = 0;
@@ -166,7 +177,7 @@ final class ChatRenderer implements OutputWriter
         $sourceBytes = $document->f['srcByteLength'] ?? 0;
         $this->snippetByteBudget = max(self::SNIPPET_TEXT_BYTES, (is_int($sourceBytes) ? $sourceBytes : 0) * 8);
         $this->collectSnippets($document->children ?? [], [0]);
-        $this->indexPositions($document, json_decode(Carve::encodeTree($typedDocument instanceof Document ? $typedDocument : TypedTree::fromInternal($typedDocument, null)), true), $sourceFile);
+        $this->indexPositions($document, json_decode(Carve::encodeTree($typedDocument), true), $sourceFile);
         $text = $this->renderNode($document);
         if ($this->appendix !== []) {
             ksort($this->appendix);
@@ -308,6 +319,7 @@ final class ChatRenderer implements OutputWriter
             'table_head', 'table_body', 'table_foot', 'cell_paragraph', 'table_cell', 'table_row', 'list_item' => $this->children($node),
             'block_extension' => $this->extension($node),
             'leaf_extension' => $this->children($node) . "\n\n",
+            'xref' => $this->escapeText($this->xrefLabels->text($node)),
             default => $this->children($node),
         };
     }
@@ -836,6 +848,12 @@ final class ChatRenderer implements OutputWriter
         if (in_array($node->type, ['text', 'escaped_text', 'code', 'raw_text'], true)) {
             return $this->value($node);
         }
+        if ($node->type === 'smart_punctuation') {
+            return $this->value($node);
+        }
+        if ($node->type === 'xref') {
+            return $this->xrefLabels->text($node);
+        }
         if (in_array($node->type, ['cell_wrap', 'soft_break'], true)) {
             return ' ';
         }
@@ -916,6 +934,10 @@ final class ChatRenderer implements OutputWriter
 
     private function value(Node $node): string
     {
+        if ($node->type === 'smart_punctuation') {
+            return (string)($node->f['glyph'] ?? '');
+        }
+
         return (string)($node->f['value'] ?? $node->f['raw'] ?? '');
     }
 

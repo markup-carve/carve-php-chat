@@ -5,12 +5,16 @@ declare(strict_types=1);
 namespace MarkupCarve\Chat;
 
 use MarkupCarve\Carve\Ast\Node\Document;
-use MarkupCarve\Carve\Ast\Node\Table;
 use MarkupCarve\Carve\Carve;
-use MarkupCarve\Carve\Json\TreeEncoder;
+use MarkupCarve\Carve\Engine;
+use MarkupCarve\Carve\Extension\Extensions;
 use MarkupCarve\Carve\Json\TypedSources;
 use MarkupCarve\Carve\Json\TypedTree;
 use MarkupCarve\Carve\Node;
+use MarkupCarve\Carve\Resolve\TableGrid;
+use MarkupCarve\Carve\Resolve\Walk;
+use MarkupCarve\Carve\Snippet\Expander as SnippetExpander;
+use WeakMap;
 
 final class ChatPreviewRenderer
 {
@@ -42,18 +46,81 @@ final class ChatPreviewRenderer
 
     private int $depth = 0;
 
+    private XrefLabels $xrefLabels;
+
+    private ?Document $fragmentDocument = null;
+
+    /**
+     * @var \WeakMap<\MarkupCarve\Carve\Ast\Node\Document, \MarkupCarve\Chat\XrefLabels>
+     */
+    private WeakMap $xrefCache;
+
+    /**
+     * @var \WeakMap<\MarkupCarve\Carve\Ast\Node\Document, \MarkupCarve\Carve\Node>
+     */
+    private WeakMap $previewCache;
+
     public function __construct(private readonly ChatFlavor $flavor)
     {
+        $this->xrefCache = new WeakMap();
+        $this->previewCache = new WeakMap();
     }
 
     public function render(Document|Node $document): string
     {
         $this->depth = 0;
+        $this->fragmentDocument = null;
         if ($this->flavor->output() === OutputMode::Ranges) {
             return $this->renderFromRanges((new ChatRenderer($this->flavor))->renderResult($document));
         }
+        if ($document instanceof Node && $document->type !== 'document') {
+            $this->fragmentDocument = Carve::parse('');
+            $this->xrefLabels = new XrefLabels($this->fragmentDocument);
 
-        return trim($this->children($document instanceof Document ? TypedSources::internal($document) : $document));
+            return trim($this->children($document));
+        }
+
+        $typed = $document instanceof Document ? $document : TypedTree::fromInternal($document, null);
+        $this->xrefLabels = $this->xrefCache[$typed] ?? new XrefLabels($typed);
+        $this->xrefCache[$typed] = $this->xrefLabels;
+        $origin = TypedSources::origin($typed);
+        $internal = $origin?->snippets === false
+            ? TypedSources::internal($typed)
+            : $this->expanded($typed);
+
+        return trim($this->children($internal));
+    }
+
+    private function expanded(Document $typed): Node
+    {
+        if (isset($this->previewCache[$typed])) {
+            return $this->previewCache[$typed];
+        }
+        $internal = Extensions::copy(TypedSources::internal($typed));
+        SnippetExpander::expand($internal, false);
+        if ($this->hasUnresolvedReference($internal)) {
+            $internal = Engine::renderView(TypedSources::input($typed));
+        }
+
+        return $this->previewCache[$typed] = $internal;
+    }
+
+    private function hasUnresolvedReference(Node $node): bool
+    {
+        if (
+            ($node->type === 'link' || $node->type === 'image')
+            && isset($node->f['refForm'])
+            && !isset($node->f[$node->type === 'image' ? 'src' : 'href'])
+        ) {
+            return true;
+        }
+        foreach (Walk::allKids($node) as $child) {
+            if ($this->hasUnresolvedReference($child)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function renderFromRanges(ChatResult $result): string
@@ -209,7 +276,11 @@ final class ChatPreviewRenderer
         }
 
         return match ($type) {
-            'text', 'escaped_text', 'smart_punctuation', 'literal_inline' => $this->escape((string)($node->f['value'] ?? '')),
+            'text', 'escaped_text', 'literal_inline' => $this->escape((string)($node->f['value'] ?? '')),
+            'smart_punctuation' => $this->escape((string)($node->f['glyph'] ?? '')),
+            'xref' => $this->escape($this->xrefLabels->text($node)),
+            'snippet_definition' => '',
+            'snippet_use' => $this->snippetUse($node),
             'paragraph' => '<p>' . $this->children($node) . '</p>',
             'heading' => $this->heading($node),
             'block_quote' => $this->quote($node),
@@ -226,6 +297,11 @@ final class ChatPreviewRenderer
             'raw_inline', 'raw_text' => $this->escape((string)($node->f['value'] ?? '')),
             default => $this->children($node),
         };
+    }
+
+    private function snippetUse(Node $node): string
+    {
+        return $this->escape('{{ $' . (string)($node->f['name'] ?? '') . ' }}');
     }
 
     private function heading(Node $node): string
@@ -305,15 +381,11 @@ final class ChatPreviewRenderer
 
     private function table(Node $node): string
     {
-        $table = TypedTree::fromEncoded((new TreeEncoder())->encode($node, null));
-        if (!$table instanceof Table) {
-            return '';
-        }
         $rows = [];
-        foreach (Carve::tableGrid($table) as $row) {
+        foreach (TableGrid::expand($node) as $row) {
             $cells = [];
-            foreach ($row->cells as $cell) {
-                $cells[] = $cell === null ? '' : trim($this->plain(TypedTree::toInternal($cell)));
+            foreach ($row['cells'] as $cell) {
+                $cells[] = $cell === null ? '' : trim($this->plain($cell));
             }
             $rows[] = $cells;
         }
@@ -339,6 +411,15 @@ final class ChatPreviewRenderer
     {
         if (in_array($node->type, ['text', 'code', 'escaped_text'], true)) {
             return (string)($node->f['value'] ?? '');
+        }
+        if ($node->type === 'smart_punctuation') {
+            return (string)($node->f['glyph'] ?? '');
+        }
+        if ($node->type === 'xref') {
+            return $this->xrefLabels->text($node);
+        }
+        if ($node->type === 'snippet_use') {
+            return '{{ $' . (string)($node->f['name'] ?? '') . ' }}';
         }
         if ($node->type === 'cell_wrap') {
             return ' ';
