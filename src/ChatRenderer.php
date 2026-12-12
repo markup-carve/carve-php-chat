@@ -916,6 +916,10 @@ final class ChatRenderer implements OutputWriter
 
     private function value(Node $node): string
     {
+        if ($node->type === 'smart_punctuation') {
+            return (string)($node->f['glyph'] ?? '');
+        }
+
         return (string)($node->f['value'] ?? $node->f['raw'] ?? '');
     }
 

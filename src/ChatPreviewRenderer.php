@@ -209,7 +209,8 @@ final class ChatPreviewRenderer
         }
 
         return match ($type) {
-            'text', 'escaped_text', 'smart_punctuation', 'literal_inline' => $this->escape((string)($node->f['value'] ?? '')),
+            'text', 'escaped_text', 'literal_inline' => $this->escape((string)($node->f['value'] ?? '')),
+            'smart_punctuation' => $this->escape((string)($node->f['glyph'] ?? '')),
             'paragraph' => '<p>' . $this->children($node) . '</p>',
             'heading' => $this->heading($node),
             'block_quote' => $this->quote($node),

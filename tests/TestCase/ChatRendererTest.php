@@ -20,6 +20,22 @@ use PHPUnit\Framework\TestCase;
 
 final class ChatRendererTest extends TestCase
 {
+    public function testTypedSmartPunctuationAppearsInEveryFlavorAndPreview(): void
+    {
+        $document = Carve::parse("--> <==> <=>\n");
+        $registry = new FlavorRegistry();
+
+        foreach ($registry->ids() as $id) {
+            $flavor = $registry->get($id);
+            self::assertStringContainsString('→ ⇔', (new ChatRenderer($flavor))->render($document), $id);
+            self::assertStringContainsString('→ ⇔', (new ChatPreviewRenderer($flavor))->render($document), $id);
+        }
+
+        $whatsapp = $registry->get('whatsapp');
+        self::assertSame("→ ⇔ <=>\n", (new ChatRenderer($whatsapp))->render($document));
+        self::assertSame('<p>→ ⇔ &lt;=&gt;</p>', (new ChatPreviewRenderer($whatsapp))->render($document));
+    }
+
     public function testRendererDepthContractIsPublic(): void
     {
         self::assertSame(512, ChatRenderer::MAX_RENDER_DEPTH);

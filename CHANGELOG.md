@@ -4,6 +4,16 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+## 0.2.1 - 2026-12-12
+
+### Fixes
+
+- Preserve smart punctuation glyphs, including arrows, in chat messages and previews with Carve PHP 0.2.1 (#51).
+
+### Improvements
+
+- Support the published Carve PHP 0.2.1 typed AST and writer interface, including include source paths (#50).
+
 ## 0.2.0 - 2026-12-04
 
 ### Breaking
