@@ -45,13 +45,13 @@ final class XrefLabels
     public function text(Node $xref): string
     {
         $key = (string)($xref->f['key'] ?? '');
-        if (!is_string($xref->f['href'] ?? null)) {
-            return '</#' . $key . '>';
+        $this->targets ??= $this->build();
+        $label = $this->targets->plain($key);
+        if ($label !== null) {
+            return $label;
         }
 
-        $this->targets ??= $this->build();
-
-        return $this->targets->plain($key) ?? $key;
+        return is_string($xref->f['href'] ?? null) ? $key : '</#' . $key . '>';
     }
 
     private function build(): TypedXrefs

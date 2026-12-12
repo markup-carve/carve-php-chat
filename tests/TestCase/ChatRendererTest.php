@@ -125,6 +125,15 @@ final class ChatRendererTest extends TestCase
         self::assertStringContainsString('See Two.', $preview->render($second));
     }
 
+    public function testTypedCrossReferenceInSnippetResolvesAtUse(): void
+    {
+        $document = Carve::parse('{$ref}: </#h>' . "\n\n{#h}\n= Hello\n\nSee {{ \$ref }}.\n");
+        $whatsapp = (new FlavorRegistry())->get('whatsapp');
+
+        self::assertStringContainsString('See Hello.', (new ChatRenderer($whatsapp))->render($document));
+        self::assertSame('<p><strong>Hello</strong></p><p>See Hello.</p>', (new ChatPreviewRenderer($whatsapp))->render($document));
+    }
+
     public function testRendererDepthContractIsPublic(): void
     {
         self::assertSame(512, ChatRenderer::MAX_RENDER_DEPTH);

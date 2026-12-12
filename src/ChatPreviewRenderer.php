@@ -58,13 +58,15 @@ final class ChatPreviewRenderer
     public function render(Document|Node $document): string
     {
         $this->depth = 0;
-        $internal = $document instanceof Document ? TypedSources::internal($document) : $document;
-        $typed = $document instanceof Document ? $document : TypedTree::fromInternal($document, null);
-        $this->xrefLabels = $this->xrefCache[$typed] ?? new XrefLabels($typed);
-        $this->xrefCache[$typed] = $this->xrefLabels;
         if ($this->flavor->output() === OutputMode::Ranges) {
             return $this->renderFromRanges((new ChatRenderer($this->flavor))->renderResult($document));
         }
+
+        $typed = $document instanceof Document ? $document : TypedTree::fromInternal($document, null);
+        $view = Carve::renderView($typed)->tree();
+        $internal = TypedSources::internal($view);
+        $this->xrefLabels = $this->xrefCache[$typed] ?? new XrefLabels($view);
+        $this->xrefCache[$typed] = $this->xrefLabels;
 
         return trim($this->children($internal));
     }
@@ -225,6 +227,7 @@ final class ChatPreviewRenderer
             'text', 'escaped_text', 'literal_inline' => $this->escape((string)($node->f['value'] ?? '')),
             'smart_punctuation' => $this->escape((string)($node->f['glyph'] ?? '')),
             'xref' => $this->escape($this->xrefLabels->text($node)),
+            'snippet_definition' => '',
             'paragraph' => '<p>' . $this->children($node) . '</p>',
             'heading' => $this->heading($node),
             'block_quote' => $this->quote($node),
