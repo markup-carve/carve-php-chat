@@ -4,7 +4,14 @@ declare(strict_types=1);
 
 namespace MarkupCarve\Chat;
 
+use MarkupCarve\Carve\Ast\Node as TypedNode;
+use MarkupCarve\Carve\Ast\Node\BlockQuote;
+use MarkupCarve\Carve\Ast\Node\CodeBlock;
 use MarkupCarve\Carve\Ast\Node\Document;
+use MarkupCarve\Carve\Ast\Node\FigureGroup;
+use MarkupCarve\Carve\Ast\Node\Heading;
+use MarkupCarve\Carve\Ast\Node\Paragraph;
+use MarkupCarve\Carve\Ast\Node\Table;
 use MarkupCarve\Carve\EngineOptions;
 use MarkupCarve\Carve\Html\Typed\TypedPlainText;
 use MarkupCarve\Carve\Html\Typed\TypedXrefs;
@@ -15,11 +22,15 @@ use MarkupCarve\Carve\Node;
  */
 final class XrefLabels
 {
-    private TypedXrefs $targets;
+    private ?TypedXrefs $targets = null;
 
-    public function __construct(Document $document)
+    /**
+     * @var list<\MarkupCarve\Carve\Ast\BlockContent>
+     */
+    private array $blocks = [];
+
+    public function __construct(private readonly Document $document)
     {
-        $this->targets = new TypedXrefs($document, new EngineOptions(), new TypedPlainText(false, null));
     }
 
     public function text(Node $xref): string
@@ -29,6 +40,45 @@ final class XrefLabels
             return '</#' . $key . '>';
         }
 
+        $this->targets ??= $this->build();
+
         return $this->targets->plain($key) ?? $key;
+    }
+
+    private function build(): TypedXrefs
+    {
+        $this->collect($this->document);
+        $targets = $this->document->withChildren($this->blocks);
+
+        return new TypedXrefs($targets, new EngineOptions(), new TypedPlainText(false, null));
+    }
+
+    private function collect(TypedNode $node, int $depth = 0): void
+    {
+        if ($depth >= ChatRenderer::MAX_RENDER_DEPTH) {
+            return;
+        }
+        if ($node instanceof Heading || $node instanceof FigureGroup) {
+            $this->blocks[] = $node;
+
+            return;
+        }
+        if (
+            ($node instanceof Table || $node instanceof Paragraph || $node instanceof CodeBlock || $node instanceof BlockQuote)
+            && $node->caption !== null
+        ) {
+            $this->blocks[] = $node;
+        }
+        foreach (get_object_vars($node) as $value) {
+            if ($value instanceof TypedNode) {
+                $this->collect($value, $depth + 1);
+            } elseif (is_array($value)) {
+                foreach ($value as $item) {
+                    if ($item instanceof TypedNode) {
+                        $this->collect($item, $depth + 1);
+                    }
+                }
+            }
+        }
     }
 }

@@ -100,6 +100,15 @@ final class ChatRendererTest extends TestCase
         self::assertStringContainsString("See A\u{00A0}B.", (new ChatPreviewRenderer($whatsapp))->render($space));
     }
 
+    public function testTypedCrossReferenceLookupIgnoresUnrelatedSnippetDefinitions(): void
+    {
+        $document = Carve::parse('{$name}: World' . "\n\n{#h}\n= Hello\n\nSee </#h>.\n");
+        $whatsapp = (new FlavorRegistry())->get('whatsapp');
+
+        self::assertStringContainsString('See Hello.', (new ChatRenderer($whatsapp))->render($document));
+        self::assertStringContainsString('See Hello.', (new ChatPreviewRenderer($whatsapp))->render($document));
+    }
+
     public function testRendererDepthContractIsPublic(): void
     {
         self::assertSame(512, ChatRenderer::MAX_RENDER_DEPTH);
