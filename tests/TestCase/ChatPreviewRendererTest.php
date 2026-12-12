@@ -7,6 +7,7 @@ namespace MarkupCarve\Chat\Test\TestCase;
 use MarkupCarve\Carve\Carve;
 use MarkupCarve\Carve\Node;
 use MarkupCarve\Chat\ChatPreviewRenderer;
+use MarkupCarve\Chat\ChatRenderer;
 use MarkupCarve\Chat\FlavorRegistry;
 use PHPUnit\Framework\TestCase;
 
@@ -36,6 +37,19 @@ final class ChatPreviewRendererTest extends TestCase
         $flavor = (new FlavorRegistry())->get('whatsapp');
 
         self::assertSame("<pre><code>Value\nHello</code></pre>", (new ChatPreviewRenderer($flavor))->render($document));
+    }
+
+    public function testPreviewResolvesSnippetLinksWithoutChangingLaterMessage(): void
+    {
+        $document = Carve::parse('{$x}: [label][ref]' . "\n\nUse {{ \$x }}.\n\n[ref]: https://example.com\n");
+        $flavor = (new FlavorRegistry())->get('slack');
+        $message = new ChatRenderer($flavor);
+        $preview = new ChatPreviewRenderer($flavor);
+
+        self::assertSame("Use <https://example.com|label>.\n", $message->render($document));
+        self::assertSame('<p>Use <a href="https://example.com" rel="nofollow noopener" target="_blank">label</a>.</p>', $preview->render($document));
+        self::assertSame("Use <https://example.com|label>.\n", $message->render($document));
+        self::assertSame('<p>Use <a href="https://example.com" rel="nofollow noopener" target="_blank">label</a>.</p>', $preview->render($document));
     }
 
     /**

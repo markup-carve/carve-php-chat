@@ -5,13 +5,12 @@ declare(strict_types=1);
 namespace MarkupCarve\Chat;
 
 use MarkupCarve\Carve\Ast\Node\Document;
-use MarkupCarve\Carve\Ast\Node\Table;
 use MarkupCarve\Carve\Carve;
-use MarkupCarve\Carve\Json\TreeEncoder;
+use MarkupCarve\Carve\Engine;
 use MarkupCarve\Carve\Json\TypedSources;
 use MarkupCarve\Carve\Json\TypedTree;
 use MarkupCarve\Carve\Node;
-use MarkupCarve\Carve\Snippet\Expander as SnippetExpander;
+use MarkupCarve\Carve\Resolve\TableGrid;
 use WeakMap;
 
 final class ChatPreviewRenderer
@@ -75,8 +74,7 @@ final class ChatPreviewRenderer
         $typed = $document instanceof Document ? $document : TypedTree::fromInternal($document, null);
         $this->xrefLabels = $this->xrefCache[$typed] ?? new XrefLabels($typed);
         $this->xrefCache[$typed] = $this->xrefLabels;
-        $internal = TypedSources::internal($typed);
-        SnippetExpander::expand($internal, false);
+        $internal = Engine::renderView(TypedSources::input($typed));
 
         return trim($this->children($internal));
     }
@@ -339,15 +337,11 @@ final class ChatPreviewRenderer
 
     private function table(Node $node): string
     {
-        $table = TypedTree::fromEncoded((new TreeEncoder())->encode($node, null));
-        if (!$table instanceof Table) {
-            return '';
-        }
         $rows = [];
-        foreach (Carve::tableGrid($table) as $row) {
+        foreach (TableGrid::expand($node) as $row) {
             $cells = [];
-            foreach ($row->cells as $cell) {
-                $cells[] = $cell === null ? '' : trim($this->plain(TypedTree::toInternal($cell)));
+            foreach ($row['cells'] as $cell) {
+                $cells[] = $cell === null ? '' : trim($this->plain($cell));
             }
             $rows[] = $cells;
         }
