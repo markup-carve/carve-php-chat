@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MarkupCarve\Chat\Test\TestCase;
 
 use MarkupCarve\Carve\Carve;
+use MarkupCarve\Carve\Options;
 use MarkupCarve\Chat\ChatRenderer;
 use MarkupCarve\Chat\FlavorRegistry;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -60,7 +61,7 @@ final class ChatCorpusTest extends TestCase
         $source = file_get_contents($path);
         self::assertIsString($source);
         self::assertSame([], Carve::lint($source), $path);
-        self::assertSame($source, Carve::format($source, ['alignTables' => true]), $path);
+        self::assertSame($source, Carve::format($source, new Options(alignTables: true)), $path);
     }
 
     #[DataProvider('corpusProvider')]

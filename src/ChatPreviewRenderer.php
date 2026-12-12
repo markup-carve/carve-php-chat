@@ -4,7 +4,12 @@ declare(strict_types=1);
 
 namespace MarkupCarve\Chat;
 
+use MarkupCarve\Carve\Ast\Node\Document;
+use MarkupCarve\Carve\Ast\Node\Table;
 use MarkupCarve\Carve\Carve;
+use MarkupCarve\Carve\Json\TreeEncoder;
+use MarkupCarve\Carve\Json\TypedSources;
+use MarkupCarve\Carve\Json\TypedTree;
 use MarkupCarve\Carve\Node;
 
 final class ChatPreviewRenderer
@@ -41,14 +46,14 @@ final class ChatPreviewRenderer
     {
     }
 
-    public function render(Node $document): string
+    public function render(Document|Node $document): string
     {
         $this->depth = 0;
         if ($this->flavor->output() === OutputMode::Ranges) {
             return $this->renderFromRanges((new ChatRenderer($this->flavor))->renderResult($document));
         }
 
-        return trim($this->children($document));
+        return trim($this->children($document instanceof Document ? TypedSources::internal($document) : $document));
     }
 
     private function renderFromRanges(ChatResult $result): string
@@ -300,11 +305,15 @@ final class ChatPreviewRenderer
 
     private function table(Node $node): string
     {
+        $table = TypedTree::fromEncoded((new TreeEncoder())->encode($node, null));
+        if (!$table instanceof Table) {
+            return '';
+        }
         $rows = [];
-        foreach (Carve::tableGrid($node) as $row) {
+        foreach (Carve::tableGrid($table) as $row) {
             $cells = [];
-            foreach ($row['cells'] as $cell) {
-                $cells[] = $cell === null ? '' : trim($this->plain($cell));
+            foreach ($row->cells as $cell) {
+                $cells[] = $cell === null ? '' : trim($this->plain(TypedTree::toInternal($cell)));
             }
             $rows[] = $cells;
         }

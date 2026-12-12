@@ -39,7 +39,7 @@ jobs:
       - run: composer update --prefer-dist --no-progress
       - name: Verify installed engine version
         run: |
-          composer show markup-carve/carve-php --format=json | php -r '$package = json_decode(stream_get_contents(STDIN), true); $version = $package["versions"][0] ?? ""; exit(version_compare($version, "0.2.0", ">=") && version_compare($version, "0.3.0", "<") ? 0 : 1);'
+          composer show markup-carve/carve-php --format=json | php -r '$package = json_decode(stream_get_contents(STDIN), true); $version = $package["versions"][0] ?? ""; exit(version_compare($version, "0.2.1", ">=") && version_compare($version, "0.3.0", "<") ? 0 : 1);'
       - run: vendor/bin/phpunit
       - run: vendor/bin/phpstan analyse
         if: matrix.php-version == '8.2'
