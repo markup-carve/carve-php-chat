@@ -51,13 +51,13 @@ final class ChatPreviewRenderer
     public function render(Document|Node $document): string
     {
         $this->depth = 0;
-        $document = $document instanceof Document ? TypedSources::internal($document) : $document;
-        $this->xrefLabels = new XrefLabels($document);
+        $internal = $document instanceof Document ? TypedSources::internal($document) : $document;
+        $this->xrefLabels = new XrefLabels($internal);
         if ($this->flavor->output() === OutputMode::Ranges) {
             return $this->renderFromRanges((new ChatRenderer($this->flavor))->renderResult($document));
         }
 
-        return trim($this->children($document));
+        return trim($this->children($internal));
     }
 
     private function renderFromRanges(ChatResult $result): string
