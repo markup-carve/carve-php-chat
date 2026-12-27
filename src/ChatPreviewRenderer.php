@@ -295,8 +295,39 @@ final class ChatPreviewRenderer
             'soft_break', 'hard_break' => '<br>',
             'cell_wrap' => ' ',
             'raw_inline', 'raw_text' => $this->escape((string)($node->f['value'] ?? '')),
-            default => $this->children($node),
+            'include' => $this->includeNode($node),
+            'ruby' => LeafText::ruby($node, $this->nodes(...)),
+            default => $this->leaf($node),
         };
+    }
+
+    private function includeNode(Node $node): string
+    {
+        $directive = LeafText::unexpandedInclude($node);
+
+        return $directive === null ? $this->children($node) : '<p>' . $this->escape($directive) . '</p>';
+    }
+
+    /**
+     * @param array<mixed> $nodes
+     */
+    private function nodes(array $nodes): string
+    {
+        $out = '';
+        foreach ($nodes as $node) {
+            if ($node instanceof Node) {
+                $out .= $this->node($node);
+            }
+        }
+
+        return $out;
+    }
+
+    private function leaf(Node $node): string
+    {
+        $text = LeafText::of($node);
+
+        return $text === null ? $this->children($node) : $this->escape($text);
     }
 
     private function snippetUse(Node $node): string
@@ -392,14 +423,14 @@ final class ChatPreviewRenderer
         $widths = [];
         foreach ($rows as $row) {
             foreach ($row as $i => $cell) {
-                $widths[$i] = max($widths[$i] ?? 0, strlen($cell));
+                $widths[$i] = max($widths[$i] ?? 0, mb_strwidth($cell));
             }
         }
         $lines = [];
         foreach ($rows as $row) {
             $cells = [];
             foreach ($row as $i => $cell) {
-                $cells[] = str_pad($cell, $widths[$i] ?? 0);
+                $cells[] = $cell . str_repeat(' ', ($widths[$i] ?? 0) - mb_strwidth($cell));
             }
             $lines[] = rtrim(implode('  ', $cells));
         }
@@ -421,12 +452,30 @@ final class ChatPreviewRenderer
         if ($node->type === 'snippet_use') {
             return '{{ $' . (string)($node->f['name'] ?? '') . ' }}';
         }
-        if ($node->type === 'cell_wrap') {
+        if (in_array($node->type, ['cell_wrap', 'soft_break', 'hard_break'], true)) {
             return ' ';
         }
+        if ($node->type === 'ruby') {
+            return LeafText::ruby($node, $this->plainNodes(...));
+        }
+        $leaf = LeafText::of($node);
+        if ($leaf !== null) {
+            return $leaf;
+        }
+
+        return $this->plainNodes($node->children ?? []);
+    }
+
+    /**
+     * @param array<mixed> $nodes
+     */
+    private function plainNodes(array $nodes): string
+    {
         $out = '';
-        foreach ($node->children ?? [] as $child) {
-            $out .= $this->plain($child);
+        foreach ($nodes as $node) {
+            if ($node instanceof Node) {
+                $out .= $this->plain($node);
+            }
         }
 
         return $out;
