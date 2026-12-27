@@ -137,7 +137,7 @@ final class CustomFlavorTest extends TestCase
         $anchor = static fn (string $url): string => '<a href="' . $url . '" rel="nofollow noopener" target="_blank">' . $url . '</a>';
         $cases = [
             'unwrap' => ['{content}', "first second\n", '<p>first second</p>'],
-            'appendix' => ['{content}', "first second\n", '<p>first second</p>'],
+            'appendix' => ['{content} ({url})', "first second\n", '<p>first second</p>'],
             'inline' => [
                 '{content} ({url})',
                 "first (https://a.org) second (https://b.org)\n",

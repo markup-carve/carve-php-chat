@@ -509,23 +509,24 @@ final class ChatPreviewRenderer
     private function link(Node $node): string
     {
         $native = $this->flavor->supports('link');
-        if (!$native && $this->flavor->fallbackEnum('link') === Fallback::Drop) {
+        $fallback = $this->flavor->fallbackEnum('link');
+        if (!$native && $fallback === Fallback::Drop) {
             return '';
         }
         $inner = $this->children($node);
-        $template = (string)(($this->flavor->emission('link') ?? [])['template'] ?? '');
-        if (!$native && $this->flavor->linkStyle() !== LinkStyle::None && !str_contains($template, '{url}')) {
-            return $inner;
-        }
         $url = (string)($node->f['href'] ?? '');
         $safe = $this->sanitizeUrl($url);
-        $inlined = !$native || $this->flavor->linkStyle() === LinkStyle::None;
         if ($safe === '') {
             return $inner;
         }
         $anchor = '<a href="' . $this->escape($safe) . '" rel="nofollow noopener" target="_blank">';
+        if ($native && $this->flavor->linkStyle() !== LinkStyle::None) {
+            return $anchor . $inner . '</a>';
+        }
+        $template = (string)(($this->flavor->emission('link') ?? [])['template'] ?? '');
+        $templated = $native || in_array($fallback, [Fallback::Inline, Fallback::Unwrap], true);
 
-        return $inlined ? $inner . ' (' . $anchor . $this->escape($url) . '</a>)' : $anchor . $inner . '</a>';
+        return $templated && str_contains($template, '{url}') ? $inner . ' (' . $anchor . $this->escape($url) . '</a>)' : $inner;
     }
 
     private function image(Node $node): string
