@@ -32,14 +32,25 @@ final class ChatRenderer implements OutputWriter
     private array $losses = [];
 
     /**
-     * @var array<int, string>
+     * Each note by its number, with the include scope chain and the active snippets its body renders under.
+     *
+     * @var array<int, array{\MarkupCarve\Carve\Node, array<int>, array<string, true>}>
      */
     private array $appendix = [];
 
     /**
-     * @var array<string, int>
+     * The number of each referenced footnote definition by its object id.
+     *
+     * @var array<int, int>
      */
-    private array $footnoteSlots = [];
+    private array $footnoteNumbers = [];
+
+    /**
+     * Each footnote definition with its include scope chain, by include scope and key.
+     *
+     * @var array<int, array<string, array{\MarkupCarve\Carve\Node, array<int>}>>
+     */
+    private array $footnotes = [];
 
     /**
      * @var array<int, string>
@@ -84,11 +95,11 @@ final class ChatRenderer implements OutputWriter
     private array $activeSnippets = [];
 
     /**
-     * The include scope chain of the snippet being expanded.
+     * The include scope chain of the content being rendered, innermost first; in a snippet, of its definition.
      *
      * @var array<int>
      */
-    private array $snippetScope = [];
+    private array $scope = [];
 
     private int $snippetNodes = 0;
 
@@ -166,13 +177,14 @@ final class ChatRenderer implements OutputWriter
         $document = $document instanceof Document ? TypedSources::internal($document) : $document;
         $this->xrefLabels = $this->xrefCache[$typedDocument] ?? new XrefLabels($typedDocument);
         $this->xrefCache[$typedDocument] = $this->xrefLabels;
-        $this->losses = $this->appendix = $this->footnoteSlots = [];
+        $this->losses = $this->appendix = $this->footnoteNumbers = $this->footnotes = [];
         $this->styleNames = $this->styleData = [];
         $this->markerId = $this->depth = $this->listDepth = 0;
         $this->rangeMode = $this->flavor->output() === OutputMode::Ranges;
         $this->positions = [];
         $this->includeSites = [];
-        $this->snippets = $this->activeSnippets = $this->references = $this->snippetScope = $this->headings = [];
+        $this->snippets = $this->activeSnippets = $this->references = $this->headings = [];
+        $this->scope = [0];
         $this->snippetNodes = $this->snippetBytes = 0;
         $sourceBytes = $document->f['srcByteLength'] ?? 0;
         $this->snippetByteBudget = max(self::SNIPPET_TEXT_BYTES, (is_int($sourceBytes) ? $sourceBytes : 0) * 8);
@@ -180,10 +192,14 @@ final class ChatRenderer implements OutputWriter
         $this->indexPositions($document, json_decode(Carve::encodeTree($typedDocument), true), $sourceFile);
         $text = $this->renderNode($document);
         if ($this->appendix !== []) {
-            ksort($this->appendix);
             $lines = [];
-            foreach ($this->appendix as $number => $content) {
-                $lines[] = '[' . $number . '] ' . $content;
+            // A note body can add further notes while this runs.
+            for ($number = 1; isset($this->appendix[$number]); $number++) {
+                [$note, $this->scope, $this->activeSnippets] = $this->appendix[$number];
+                if ($note->type === 'footnote') {
+                    $this->recordLoss($note, Fallback::Appendix);
+                }
+                $lines[] = '[' . $number . '] ' . trim($this->children($note));
             }
             $text = rtrim($text) . "\n\n" . implode("\n", $lines);
         }
@@ -217,8 +233,19 @@ final class ChatRenderer implements OutputWriter
     private function renderNodeInner(Node $node): string
     {
         $type = $node->type;
-        if ($type === 'document' || $type === 'include') {
+        if ($type === 'document') {
             return $this->children($node);
+        }
+        if ($type === 'include') {
+            $outerScope = $this->scope;
+            $this->scope = [spl_object_id($node), ...$outerScope];
+            $content = $this->children($node);
+            $this->scope = $outerScope;
+
+            return $content;
+        }
+        if ($type === 'footnote' && $this->goesToAppendix($node)) {
+            return '';
         }
         if ($type === 'snippet_definition') {
             return '';
@@ -274,7 +301,7 @@ final class ChatRenderer implements OutputWriter
             'cell_wrap' => ' ',
             'strong', 'emphasis', 'underline', 'strike', 'highlight', 'insert', 'delete', 'superscript', 'subscript', 'span', 'inline_footnote' => $this->delimited($node),
             'symbol' => ':' . $this->escapeText((string)($node->f['name'] ?? '')) . ':',
-            'footnote_ref' => '[' . ($node->f['number'] ?? $this->footnoteSlot((string)($node->f['key'] ?? ''))) . ']',
+            'footnote_ref' => $this->escapeText($this->footnoteRef($node)),
             'heading_ref' => '</#' . $this->escapeText((string)($node->f['target'] ?? '')) . '>',
             'caption_number' => (string)($node->f['number'] ?? '#'),
             'raw_inline', 'raw_text' => $this->flavor->escaper()->escape($this->stripControls($value)),
@@ -287,8 +314,7 @@ final class ChatRenderer implements OutputWriter
     {
         $type = $node->type;
         $fallback = $this->flavor->fallbackEnum($type);
-        $position = $this->positions[spl_object_id($node)] ?? [];
-        $this->losses[] = new Loss($type, $position['startLine'] ?? null, $fallback, sprintf('Node "%s" is not native in %s.', $type, $this->flavor->id()), $node->file, $this->includeSites[spl_object_id($node)] ?? null);
+        $this->recordLoss($node, $fallback);
         $content = match ($fallback) {
             Fallback::Drop => '',
             Fallback::CodeBlock => $type === 'table' ? $this->table($node) : $this->fence(trim($this->children($node))),
@@ -306,6 +332,12 @@ final class ChatRenderer implements OutputWriter
         return $content;
     }
 
+    private function recordLoss(Node $node, Fallback $fallback): void
+    {
+        $position = $this->positions[spl_object_id($node)] ?? [];
+        $this->losses[] = new Loss($node->type, $position['startLine'] ?? null, $fallback, sprintf('Node "%s" is not native in %s.', $node->type, $this->flavor->id()), $node->file, $this->includeSites[spl_object_id($node)] ?? null);
+    }
+
     private function unwrap(Node $node): string
     {
         return match ($node->type) {
@@ -315,6 +347,7 @@ final class ChatRenderer implements OutputWriter
             'mention' => $this->mention($node),
             'tag' => '#' . $this->escapeText((string)($node->f['name'] ?? '')),
             'comment', 'raw_block' => '',
+            'footnote_ref' => $this->escapeText($this->footnoteRef($node)),
             'code_block', 'code', 'math', 'raw_inline', 'raw_text', 'citation_group' => $this->escapeText($this->value($node)),
             'table_head', 'table_body', 'table_foot', 'cell_paragraph', 'table_cell', 'table_row', 'list_item' => $this->children($node),
             'block_extension' => $this->extension($node),
@@ -380,6 +413,9 @@ final class ChatRenderer implements OutputWriter
             if (!$item instanceof Node) {
                 continue;
             }
+            if ($item->type === 'footnote') {
+                $this->footnotes[$scope[0]][(string)($item->f['key'] ?? '')] ??= [$item, $scope];
+            }
             if ($item->type === 'snippet_definition') {
                 $this->snippets[(string)($item->f['name'] ?? '')] ??= [$item, $scope];
             } elseif ($item->type === 'link_reference_definition') {
@@ -441,13 +477,13 @@ final class ChatRenderer implements OutputWriter
         $this->snippetNodes += $nodes;
         $this->snippetBytes += $bytes;
         $this->activeSnippets[$name] = true;
-        $outerScope = $this->snippetScope;
-        $this->snippetScope = $scope;
+        $outerScope = $this->scope;
+        $this->scope = $scope;
         try {
             return $render($definition);
         } finally {
             unset($this->activeSnippets[$name]);
-            $this->snippetScope = $outerScope;
+            $this->scope = $outerScope;
         }
     }
 
@@ -512,7 +548,7 @@ final class ChatRenderer implements OutputWriter
         // A resolved reference carries the title of its definition as `tooltip`.
         $value = $node->f[$field] ?? ($field === 'title' ? $node->f['tooltip'] ?? null : null);
         if ($value === null && $this->activeSnippets !== []) {
-            $reference = $this->reference($node, $this->snippetScope);
+            $reference = $this->reference($node, $this->scope);
             $value = $reference?->f[match ($field) {
                 'src' => 'href',
                 'title' => 'tooltip',
@@ -790,18 +826,56 @@ final class ChatRenderer implements OutputWriter
         return $this->children($node);
     }
 
+    /**
+     * Collects a node as the next note and gives the marker of an inline note.
+     */
     private function appendix(Node $node): string
     {
-        $key = (string)($node->f['key'] ?? '');
-        $slot = $this->footnoteSlot($key);
-        $this->appendix[$slot] = trim($this->children($node));
+        $number = $this->addNote($node, $this->scope, $this->activeSnippets);
 
-        return '';
+        return $node->type === 'inline_footnote' ? '[' . $number . ']' : '';
     }
 
-    private function footnoteSlot(string $key): int
+    /**
+     * @param \MarkupCarve\Carve\Node $node
+     * @param array<int> $scope
+     * @param array<string, true> $activeSnippets
+     */
+    private function addNote(Node $node, array $scope, array $activeSnippets): int
     {
-        return $this->footnoteSlots[$key] ??= count($this->footnoteSlots) + 1;
+        $number = count($this->appendix) + 1;
+        $this->appendix[$number] = [$node, $scope, $activeSnippets];
+
+        return $number;
+    }
+
+    private function goesToAppendix(Node $node): bool
+    {
+        return !$this->flavor->supports($node->type) && $this->flavor->fallbackEnum($node->type) === Fallback::Appendix;
+    }
+
+    /**
+     * C2-N-055: a reference reaches the note of its own file, else of the nearest including file. C2-I-088: without
+     * one it stays as typed.
+     *
+     * Notes are numbered by first use in the message, so a snippet copy, which the parse left unnumbered, takes part.
+     */
+    private function footnoteRef(Node $node): string
+    {
+        $key = (string)($node->f['key'] ?? '');
+        foreach ($this->scope as $id) {
+            if (!isset($this->footnotes[$id][$key])) {
+                continue;
+            }
+            [$definition, $scope] = $this->footnotes[$id][$key];
+            if (!$this->goesToAppendix($definition)) {
+                return '[' . ($node->f['number'] ?? $key) . ']';
+            }
+
+            return '[' . ($this->footnoteNumbers[spl_object_id($definition)] ??= $this->addNote($definition, $scope, [])) . ']';
+        }
+
+        return '[^' . $key . ']';
     }
 
     private function table(Node $node): string
@@ -844,6 +918,17 @@ final class ChatRenderer implements OutputWriter
         if ($node->type === 'snippet_use') {
             return $this->expandSnippet($node, fn (Node $definition): string => $this->plainNodes($definition->children ?? []))
                 ?? $this->snippetLiteral($node);
+        }
+        if ($node->type === 'footnote_ref') {
+            return $this->indexing ? '' : $this->footnoteRef($node);
+        }
+        if ($node->type === 'inline_footnote' && $this->indexing) {
+            return '';
+        }
+        if ($node->type === 'inline_footnote' && $this->goesToAppendix($node)) {
+            $this->recordLoss($node, Fallback::Appendix);
+
+            return $this->appendix($node);
         }
         if (in_array($node->type, ['text', 'escaped_text', 'code', 'raw_text'], true)) {
             return $this->value($node);

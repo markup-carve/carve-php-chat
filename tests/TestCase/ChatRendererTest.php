@@ -376,7 +376,7 @@ final class ChatRendererTest extends TestCase
             . 'Hello _em_ *strong* ~strike~ `a*b` site (https://example.com).' . "\n\n"
             . '- one' . "\n"
             . '- two' . "\n\n"
-            . '> quoted' . "\n\n"
+            . '> quoted[1]' . "\n\n"
             . 'logo (https://example.com/logo.png)' . "\n\n"
             . "```\nA  B\n1  2\n```\n\n"
             . '[1] note' . "\n",
@@ -388,7 +388,7 @@ final class ChatRendererTest extends TestCase
             . 'Hello _em_ *strong* ~strike~ `a*b` <https://example.com|site>.' . "\n\n"
             . '- one' . "\n"
             . '- two' . "\n\n"
-            . '> quoted' . "\n\n"
+            . '> quoted[1]' . "\n\n"
             . 'logo (https://example.com/logo.png)' . "\n\n"
             . "```\nA  B\n1  2\n```\n\n"
             . '[1] note' . "\n",
@@ -400,7 +400,7 @@ final class ChatRendererTest extends TestCase
             . 'Hello <i>em</i> <b>strong</b> <s>strike</s> <code>a*b</code> <a href="https://example.com">site</a>.' . "\n\n"
             . '- one' . "\n"
             . '- two' . "\n\n"
-            . '<blockquote>quoted</blockquote>' . "\n\n"
+            . '<blockquote>quoted[1]</blockquote>' . "\n\n"
             . 'logo (https://example.com/logo.png)' . "\n\n"
             . "<pre>\nA  B\n1  2\n</pre>\n\n"
             . '[1] note' . "\n",
@@ -412,7 +412,7 @@ final class ChatRendererTest extends TestCase
             . 'Hello *em* **strong** ~~strike~~ `a*b` site (https://example.com).' . "\n\n"
             . '- one' . "\n"
             . '- two' . "\n\n"
-            . '> quoted' . "\n\n"
+            . '> quoted[1]' . "\n\n"
             . 'logo (https://example.com/logo.png)' . "\n\n"
             . "```\nA  B\n1  2\n```\n\n"
             . '[1] note' . "\n",
@@ -729,7 +729,7 @@ final class ChatRendererTest extends TestCase
     private function richDocument(): Document
     {
         // U-055 and U-066: native table headers and braced strike.
-        return Carve::parse("# Title\n\nHello /em/ *strong* {~strike~} `a*b` [site](https://example.com).\n\n- one\n- two\n\n> quoted\n\n![logo](https://example.com/logo.png)\n\n|= A |= B |\n| 1 | 2 |\n\n[^1]: note\n");
+        return Carve::parse("# Title\n\nHello /em/ *strong* {~strike~} `a*b` [site](https://example.com).\n\n- one\n- two\n\n> quoted[^1]\n\n![logo](https://example.com/logo.png)\n\n|= A |= B |\n| 1 | 2 |\n\n[^1]: note\n");
     }
 
     /**

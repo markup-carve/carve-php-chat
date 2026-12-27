@@ -240,7 +240,9 @@ Fallback meanings:
   (`{=highlighted=}`, `{^sup^}`) instead of flattening into ordinary text
 - `inline` - emit via `template`, e.g. `{alt} ({url})`
 - `codeblock` - flatten to a column-aligned monospace block (tables)
-- `appendix` - collect and emit at the end, numbered (footnotes)
+- `appendix` - leave a `[1]` marker and emit the content at the end, numbered by
+  first use (footnotes). A definition nothing references is left out, and a
+  reference without a definition stays `[^key]`
 - `drop` - omit entirely
 
 Each flavor carries a `verified` date, and individual nodes may carry `since`,
