@@ -58,6 +58,8 @@ final class ChatRenderer implements OutputWriter
 
     private bool $verbatim = false;
 
+    private bool $inMarkdownLabel = false;
+
     /**
      * @var array<int, array<string, mixed>>
      */
@@ -172,6 +174,7 @@ final class ChatRenderer implements OutputWriter
         $this->footnotes = new Footnotes($this->flavor);
         $this->styleNames = $this->styleData = [];
         $this->markerId = $this->depth = 0;
+        $this->inMarkdownLabel = false;
         $this->rangeMode = $this->flavor->output() === OutputMode::Ranges;
         $this->positions = [];
         $this->includeSites = [];
@@ -320,7 +323,7 @@ final class ChatRenderer implements OutputWriter
             'footnote_ref' => $this->escapeText($this->footnotes->marker($node, $this->scope)),
             'heading_ref' => '</#' . $this->escapeText((string)($node->f['target'] ?? '')) . '>',
             'caption_number' => (string)($node->f['n'] ?? '#'),
-            'raw_inline', 'raw_text' => $this->flavor->escaper()->escape($this->stripControls($value)),
+            'raw_inline', 'raw_text' => $this->escapeText($value),
             'substitution' => $this->substitution($node),
             default => $this->content($node),
         };
@@ -576,7 +579,7 @@ final class ChatRenderer implements OutputWriter
     {
         return match ($node->type) {
             // An address: a delimiter escape inside it would change it.
-            'autolink' => $this->flavor->escaper()->escapeVerbatim($this->stripControls((string)LeafText::of($node))),
+            'autolink' => $this->flavor->escaper()->escapeVerbatim($this->escapeLabelBackslashes($this->stripControls((string)LeafText::of($node)))),
             'abbreviation', 'math' => $this->escapeText((string)LeafText::of($node)),
             'ruby' => LeafText::ruby($node, $this->renderNodes(...)),
             default => $this->children($node),
@@ -823,17 +826,22 @@ final class ChatRenderer implements OutputWriter
 
     private function link(Node $node): string
     {
-        $content = $this->children($node);
         $url = $this->stripControls($this->linkField($node, 'href'));
-        if ($url === '' || !$this->safeUrl($url)) {
+        $linked = $url !== '' && $this->safeUrl($url);
+        $styled = $this->rangeMode && $this->flavor->styleFor('link') !== null;
+        $outer = $this->inMarkdownLabel;
+        $this->inMarkdownLabel = $outer || ($linked && !$styled && $this->flavor->linkStyle() === LinkStyle::Markdown);
+        $content = $this->children($node);
+        $this->inMarkdownLabel = $outer;
+        if (!$linked) {
             return $content;
         }
-        if ($this->rangeMode && $this->flavor->styleFor('link') !== null) {
+        if ($styled) {
             return $this->markStyled('link', $content, ['url' => $url]);
         }
 
         return match ($this->flavor->linkStyle()) {
-            LinkStyle::Markdown => '[' . str_replace(['\\', '[', ']'], ['\\\\', '\[', '\]'], $content) . '](' . $this->escapeMarkdownDestination($url, $this->linkField($node, 'title') === '' ? null : $this->linkField($node, 'title')) . ')',
+            LinkStyle::Markdown => '[' . $this->escapeLabelBrackets($content) . '](' . $this->escapeMarkdownDestination($url, $this->linkField($node, 'title') === '' ? null : $this->linkField($node, 'title')) . ')',
             LinkStyle::SlackPipe => '<' . $this->escapeSlackUrl($url) . '|' . $content . '>',
             LinkStyle::Html => '<a href="' . $this->escapeHtmlAttribute($url) . '">' . $content . '</a>',
             LinkStyle::None => $this->template($node, $content),
@@ -1048,7 +1056,7 @@ final class ChatRenderer implements OutputWriter
 
         return strtr($template, [
             '{content}' => $content,
-            '{url}' => $this->flavor->escaper()->escapeVerbatim($this->stripControls($url)),
+            '{url}' => $this->flavor->escaper()->escapeVerbatim($this->escapeLabelBackslashes($this->stripControls($url))),
             '{alt}' => $this->escapeText($alt),
             '{title}' => $this->escapeText($this->linkField($node, 'title')),
             '{hashes}' => $hashes,
@@ -1064,7 +1072,29 @@ final class ChatRenderer implements OutputWriter
     {
         $content = $this->stripControls($content);
 
-        return $this->verbatim ? $this->flavor->escaper()->escapeVerbatim($content) : $this->flavor->escaper()->escape($content);
+        if ($this->verbatim) {
+            return $this->flavor->escaper()->escapeVerbatim($content);
+        }
+        // A flavor may list the backslash among its own characters.
+        $doubles = $this->flavor->escaper()->escape('\\') !== '\\';
+
+        return $this->flavor->escaper()->escape($doubles ? $content : $this->escapeLabelBackslashes($content));
+    }
+
+    /**
+     * Doubles the backslashes of document text in a Markdown link label, before the flavor adds its own escapes.
+     */
+    private function escapeLabelBackslashes(string $content): string
+    {
+        return $this->inMarkdownLabel ? str_replace('\\', '\\\\', $content) : $content;
+    }
+
+    /**
+     * Escapes the brackets of a finished Markdown link label that no escape precedes.
+     */
+    private function escapeLabelBrackets(string $content): string
+    {
+        return preg_replace('/\\\\.(*SKIP)(*FAIL)|[\[\]]/s', '\\\\$0', $content) ?? $content;
     }
 
     /**
