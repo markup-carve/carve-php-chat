@@ -63,7 +63,7 @@ final class OffsetMap
      * Telegram documents its entity offsets in UTF-16 code units, so a character outside the BMP counts as two.
      * Measuring in the wrong unit shifts every range that follows such a character.
      */
-    private static function count(string $text, OffsetUnit $unit): int
+    public static function count(string $text, OffsetUnit $unit): int
     {
         return match ($unit) {
             OffsetUnit::Utf8 => strlen($text),

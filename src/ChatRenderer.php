@@ -202,8 +202,9 @@ final class ChatRenderer implements OutputWriter
             [$text, $ranges] = $this->extractRanges($text);
         }
         $limit = $this->flavor->messageLimit();
-        if ($limit !== null && strlen($text) > $limit) {
-            $this->losses[] = new Loss('document', null, Fallback::Unwrap, sprintf('Rendered message length %d exceeds limit %d.', strlen($text), $limit));
+        $length = $limit === null ? 0 : OffsetMap::count($text, $this->flavor->offsetUnit());
+        if ($limit !== null && $length > $limit) {
+            $this->losses[] = new Loss('document', null, Fallback::Unwrap, sprintf('Rendered message length %d exceeds limit %d.', $length, $limit));
         }
 
         return new ChatResult($text, $this->losses, $ranges);
