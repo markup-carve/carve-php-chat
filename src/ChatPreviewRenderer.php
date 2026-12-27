@@ -256,10 +256,26 @@ final class ChatPreviewRenderer
         }
         $this->depth++;
         try {
-            return $this->nodeInner($node);
+            return $this->nodeInner($node) . $this->caption($node);
         } finally {
             $this->depth--;
         }
+    }
+
+    private function caption(Node $node): string
+    {
+        $caption = $node->f['caption'] ?? null;
+        $expanded = $node->type === 'include' && $node->children !== null;
+        if (!$caption instanceof Node || $expanded || $this->isDropped($node) || $this->isDropped($caption)) {
+            return '';
+        }
+
+        return $this->node($caption);
+    }
+
+    private function isDropped(Node $node): bool
+    {
+        return !$this->flavor->supports($node->type) && $this->flavor->fallbackEnum($node->type) === Fallback::Drop;
     }
 
     private function nodeInner(Node $node): string
@@ -281,12 +297,14 @@ final class ChatPreviewRenderer
             'xref' => $this->escape($this->xrefLabels->text($node)),
             'snippet_definition' => '',
             'snippet_use' => $this->snippetUse($node),
-            'paragraph' => '<p>' . $this->children($node) . '</p>',
+            'paragraph', 'definition_term' => '<p>' . $this->children($node) . '</p>',
+            'line_block' => '<p>' . implode('<br>', array_map($this->children(...), $node->children ?? [])) . '</p>',
+            'caption_number' => (string)($node->f['n'] ?? '#'),
             'heading' => $this->heading($node),
             'block_quote' => $this->quote($node),
             'list' => $this->list($node),
             'list_item' => '<li>' . $this->itemContent($node) . '</li>',
-            'code_block' => '<pre><code>' . $this->escape(rtrim((string)($node->f['value'] ?? ''), "\n")) . '</code></pre>',
+            'code_block' => '<pre><code>' . $this->escape((string)preg_replace('/\n\z/', '', (string)($node->f['value'] ?? ''))) . '</code></pre>',
             'inline_extension' => $this->inlineExtension($node),
             'code' => $this->flavor->supports('code') ? '<code>' . $this->escape((string)($node->f['value'] ?? '')) . '</code>' : $this->escape((string)($node->f['value'] ?? '')),
             'table' => $this->table($node),
@@ -384,7 +402,7 @@ final class ChatPreviewRenderer
     {
         $out = $this->taskBox($item);
         foreach ($item->children ?? [] as $child) {
-            $out .= $child->type === 'paragraph' ? $this->children($child) : $this->node($child);
+            $out .= $child->type === 'paragraph' ? $this->children($child) . $this->caption($child) : $this->node($child);
         }
 
         return $out;
