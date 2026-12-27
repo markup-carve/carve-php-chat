@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MarkupCarve\Chat;
 
+use Closure;
 use MarkupCarve\Carve\Ast\Node\Document;
 use MarkupCarve\Carve\Carve;
 use MarkupCarve\Carve\Engine;
@@ -44,11 +45,39 @@ final class ChatPreviewRenderer
      */
     private const SPOILER_KEY = 'inline_extension:spoiler';
 
+    /**
+     * The blocks that hold a label or their content in fields.
+     *
+     * @var array<string>
+     */
+    private const LABELED = ['div', 'admonition', 'directive', 'block_extension'];
+
     private int $depth = 0;
 
     private XrefLabels $xrefLabels;
 
     private ?Document $fragmentDocument = null;
+
+    private Footnotes $footnotes;
+
+    /**
+     * The include scope chain of the content being rendered, innermost first; 0 is the document.
+     *
+     * @var array<int>
+     */
+    private array $scope = [0];
+
+    /**
+     * The scope chain inside each include by its object id.
+     *
+     * @var array<int, array<int>>
+     */
+    private array $includeScopes = [];
+
+    /**
+     * The tree whose definitions are not indexed yet; only a reference or a snippet copy needs them.
+     */
+    private ?Node $unindexed = null;
 
     /**
      * @var \WeakMap<\MarkupCarve\Carve\Ast\Node\Document, \MarkupCarve\Chat\XrefLabels>
@@ -77,7 +106,7 @@ final class ChatPreviewRenderer
             $this->fragmentDocument = Carve::parse('');
             $this->xrefLabels = new XrefLabels($this->fragmentDocument);
 
-            return trim($this->children($document));
+            return $this->renderTree($document);
         }
 
         $typed = $document instanceof Document ? $document : TypedTree::fromInternal($document, null);
@@ -88,7 +117,72 @@ final class ChatPreviewRenderer
             ? TypedSources::internal($typed)
             : $this->expanded($typed);
 
-        return trim($this->children($internal));
+        return $this->renderTree($internal);
+    }
+
+    private function renderTree(Node $root): string
+    {
+        $this->footnotes = new Footnotes($this->flavor);
+        $this->includeScopes = [[0]];
+        $this->unindexed = $root;
+        $this->scope = [0];
+        $out = in_array($root->type, self::LABELED, true) ? $this->node($root) : $this->children($root);
+        foreach ($this->footnotes->notes() as $number => [$note, $scope]) {
+            $this->scope = $scope;
+            $out .= $this->note($note, '[' . $number . '] ');
+        }
+
+        return trim($out);
+    }
+
+    private function indexDefinitions(): void
+    {
+        $root = $this->unindexed;
+        if ($root === null) {
+            return;
+        }
+        $this->unindexed = null;
+        DefinitionWalk::walk($root->children ?? [], [0], function (Node $node, array $scope): void {
+            if ($node->type === 'footnote') {
+                $this->footnotes->define($node, $scope);
+            } elseif ($node->type === 'include') {
+                $this->includeScopes[spl_object_id($node)] = [spl_object_id($node), ...$scope];
+            }
+        });
+    }
+
+    private function note(Node $note, string $marker): string
+    {
+        if ($note->type !== 'footnote') {
+            return '<p>' . $marker . $this->children($note) . '</p>';
+        }
+        $blocks = $note->children ?? [];
+        $first = ($blocks[0]->type ?? '') === 'paragraph' ? array_shift($blocks) : null;
+
+        if ($first === null) {
+            return '<p>' . $this->escape(rtrim($marker)) . '</p>' . $this->nodes($blocks);
+        }
+
+        return '<p>' . $this->escape($marker) . $this->bare($first) . '</p>' . $this->nodes($blocks);
+    }
+
+    /**
+     * Renders a snippet copy in the scope of the file that defines the snippet.
+     *
+     * @param \MarkupCarve\Carve\Node $node
+     * @param \Closure(\MarkupCarve\Carve\Node): string $render
+     */
+    private function scoped(Node $node, Closure $render): string
+    {
+        $this->indexDefinitions();
+        $origin = $node->layout['snippetOriginScope'] ?? 0;
+        $outerScope = $this->scope;
+        $this->scope = $this->includeScopes[$origin] ?? $outerScope;
+        try {
+            return $render($node);
+        } finally {
+            $this->scope = $outerScope;
+        }
     }
 
     private function expanded(Document $typed): Node
@@ -254,9 +348,14 @@ final class ChatPreviewRenderer
         if ($this->depth >= self::MAX_RENDER_DEPTH) {
             return '';
         }
+        if ($node->type === 'text') {
+            return $this->escape((string)($node->f['value'] ?? ''));
+        }
         $this->depth++;
         try {
-            return $this->nodeInner($node) . $this->caption($node);
+            return isset($node->layout['snippetOriginScope'])
+                ? $this->scoped($node, fn (Node $copy): string => $this->nodeInner($copy) . $this->caption($copy))
+                : $this->nodeInner($node) . $this->caption($node);
         } finally {
             $this->depth--;
         }
@@ -292,7 +391,7 @@ final class ChatPreviewRenderer
         }
 
         return match ($type) {
-            'text', 'escaped_text', 'literal_inline' => $this->escape((string)($node->f['value'] ?? '')),
+            'escaped_text', 'literal_inline' => $this->escape((string)($node->f['value'] ?? '')),
             'smart_punctuation' => $this->escape((string)($node->f['glyph'] ?? '')),
             'xref' => $this->escape($this->xrefLabels->text($node)),
             'snippet_definition' => '',
@@ -315,6 +414,10 @@ final class ChatPreviewRenderer
             'raw_inline', 'raw_text' => $this->escape((string)($node->f['value'] ?? '')),
             'include' => $this->includeNode($node),
             'ruby' => LeafText::ruby($node, $this->nodes(...)),
+            'div', 'admonition', 'directive' => $this->labeled($node),
+            'block_extension' => $this->extension($node),
+            'footnote' => $this->footnote($node),
+            'footnote_ref', 'inline_footnote' => $this->noteReference($node),
             default => $this->leaf($node),
         };
     }
@@ -323,7 +426,87 @@ final class ChatPreviewRenderer
     {
         $directive = LeafText::unexpandedInclude($node);
 
-        return $directive === null ? $this->children($node) : '<p>' . $this->escape($directive) . '</p>';
+        if ($directive !== null) {
+            return '<p>' . $this->escape($directive) . '</p>';
+        }
+        $outerScope = $this->scope;
+        $this->scope = [spl_object_id($node), ...$outerScope];
+        $content = $this->children($node);
+        $this->scope = $outerScope;
+
+        return $content;
+    }
+
+    /**
+     * Whether the message writes the label and the panels of a block, which only an unwrapped or a native one has.
+     */
+    private function showsFields(Node $node): bool
+    {
+        return $this->flavor->supports($node->type) || $this->flavor->fallbackEnum($node->type) === Fallback::Unwrap;
+    }
+
+    private function labeled(Node $node): string
+    {
+        $label = $this->showsFields($node) ? LeafText::label($node, $this->plainNodes(...)) : '';
+
+        return ($label === '' ? '' : '<p>' . $this->escape($label) . ':</p>') . $this->children($node);
+    }
+
+    private function extension(Node $node): string
+    {
+        if (!$this->showsFields($node)) {
+            return $this->children($node);
+        }
+        $tabs = LeafText::tabs($node);
+        if ($tabs === null) {
+            return $this->nodes($node->f['fallback'] ?? []);
+        }
+        $out = '';
+        foreach ($tabs as $tab) {
+            $out .= '<p>' . $this->escape($this->plainNodes($tab['title'])) . ':</p>' . $this->nodes($tab['body']);
+        }
+
+        return $out;
+    }
+
+    private function footnote(Node $node): string
+    {
+        if ($this->footnotes->goesToAppendix($node) || $this->isDropped($node)) {
+            return '';
+        }
+
+        return $this->flavor->supports('footnote') ? $this->note($node, '[' . ($node->f['key'] ?? '') . ']: ') : $this->children($node);
+    }
+
+    private function noteReference(Node $node): string
+    {
+        $marker = $this->noteMarker($node);
+        if ($marker === null) {
+            return $this->children($node);
+        }
+        $type = $node->type;
+        if ($type === 'footnote_ref' && $marker !== '' && !$this->flavor->supports($type) && $this->flavor->fallbackEnum($type) === Fallback::Inline) {
+            $marker = str_replace('{content}', $marker, (string)($this->flavor->emission($type)['template'] ?? '{content}'));
+        }
+
+        return $this->escape($marker);
+    }
+
+    /**
+     * The unescaped marker of a reference or an inline note, or null for an inline note whose content stays in place.
+     */
+    private function noteMarker(Node $node): ?string
+    {
+        if ($this->isDropped($node)) {
+            return '';
+        }
+        if ($node->type === 'footnote_ref') {
+            $this->indexDefinitions();
+
+            return $this->footnotes->marker($node, $this->scope);
+        }
+
+        return $this->footnotes->goesToAppendix($node) ? '[' . $this->footnotes->add($node, $this->scope) . ']' : null;
     }
 
     /**
@@ -373,7 +556,7 @@ final class ChatPreviewRenderer
         }
         $out = '';
         foreach ($node->children ?? [] as $child) {
-            $out .= '<div>&gt; ' . $this->children($child) . '</div>';
+            $out .= '<div>&gt; ' . $this->bare($child) . '</div>';
         }
 
         return $out;
@@ -402,10 +585,23 @@ final class ChatPreviewRenderer
     {
         $out = $this->taskBox($item);
         foreach ($item->children ?? [] as $child) {
-            $out .= $child->type === 'paragraph' ? $this->children($child) . $this->caption($child) : $this->node($child);
+            $out .= $this->bare($child);
         }
 
         return $out;
+    }
+
+    /**
+     * A block of an item or a quoted line, where a paragraph stands without its element.
+     */
+    private function bare(Node $block): string
+    {
+        if ($block->type !== 'paragraph') {
+            return $this->node($block);
+        }
+
+        return (isset($block->layout['snippetOriginScope']) ? $this->scoped($block, $this->children(...)) : $this->children($block))
+            . $this->caption($block);
     }
 
     private function taskBox(Node $item): string
@@ -465,30 +661,21 @@ final class ChatPreviewRenderer
 
     private function plain(Node $node): string
     {
-        if (in_array($node->type, ['text', 'code', 'escaped_text'], true)) {
-            return (string)($node->f['value'] ?? '');
-        }
-        if ($node->type === 'smart_punctuation') {
-            return (string)($node->f['glyph'] ?? '');
-        }
-        if ($node->type === 'xref') {
-            return $this->xrefLabels->text($node);
-        }
-        if ($node->type === 'snippet_use') {
-            return '{{ $' . (string)($node->f['name'] ?? '') . ' }}';
-        }
-        if (in_array($node->type, ['cell_wrap', 'soft_break', 'hard_break'], true)) {
-            return ' ';
-        }
-        if ($node->type === 'ruby') {
-            return LeafText::ruby($node, $this->plainNodes(...));
-        }
-        $leaf = LeafText::of($node);
-        if ($leaf !== null) {
-            return $leaf;
-        }
+        return isset($node->layout['snippetOriginScope']) ? $this->scoped($node, $this->plainInner(...)) : $this->plainInner($node);
+    }
 
-        return $this->plainNodes($node->children ?? []);
+    private function plainInner(Node $node): string
+    {
+        return match ($node->type) {
+            'text', 'code', 'escaped_text' => (string)($node->f['value'] ?? ''),
+            'smart_punctuation' => (string)($node->f['glyph'] ?? ''),
+            'xref' => $this->xrefLabels->text($node),
+            'snippet_use' => '{{ $' . (string)($node->f['name'] ?? '') . ' }}',
+            'cell_wrap', 'soft_break', 'hard_break' => ' ',
+            'ruby' => LeafText::ruby($node, $this->plainNodes(...)),
+            'footnote_ref', 'inline_footnote' => $this->noteMarker($node) ?? $this->plainNodes($node->children ?? []),
+            default => LeafText::of($node) ?? $this->plainNodes($node->children ?? []),
+        };
     }
 
     /**

@@ -6,6 +6,7 @@ namespace MarkupCarve\Chat;
 
 use Closure;
 use MarkupCarve\Carve\Ast\Node\IncludeNode;
+use MarkupCarve\Carve\Attrs;
 use MarkupCarve\Carve\Html\Typed\TypedIncludeText;
 use MarkupCarve\Carve\Json\TreeEncoder;
 use MarkupCarve\Carve\Json\TypedTree;
@@ -55,6 +56,47 @@ final class LeafText
         }
 
         return $out;
+    }
+
+    /**
+     * The label above the body of a div, an admonition or a directive, or '' without one; `$text` gives a title.
+     *
+     * @param \MarkupCarve\Carve\Node $node
+     * @param \Closure(array<mixed>): string $text
+     */
+    public static function label(Node $node, Closure $text): string
+    {
+        $title = $node->f['title'] ?? null;
+        $label = is_array($title) ? $text($title) : (string)($node->f['label'] ?? $node->f['kind'] ?? '');
+        $attrs = $node->f['attrs'] ?? null;
+        if ($label === '' && $attrs instanceof Attrs) {
+            $label = (string)($attrs->get('title') ?? $attrs->get('label') ?? '');
+        }
+        if ($label === '' && is_array($attrs)) {
+            $label = (string)($attrs['title'] ?? $attrs['label'] ?? '');
+        }
+
+        return ucfirst($label);
+    }
+
+    /**
+     * The title and the body of each panel of a tabs extension, or null for another extension.
+     *
+     * @return array<array{title: array<mixed>, body: array<mixed>}>|null
+     */
+    public static function tabs(Node $node): ?array
+    {
+        if (($node->f['name'] ?? '') !== 'carve.tabs') {
+            return null;
+        }
+        $tabs = [];
+        foreach ($node->f['slots']['tabs'] ?? [] as $tab) {
+            if ($tab instanceof Node) {
+                $tabs[] = ['title' => $tab->f['slots']['title'] ?? [], 'body' => $tab->f['slots']['body'] ?? []];
+            }
+        }
+
+        return $tabs;
     }
 
     /**
