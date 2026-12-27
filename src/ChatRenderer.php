@@ -562,7 +562,7 @@ final class ChatRenderer implements OutputWriter
             // An address: a delimiter escape inside it would change it.
             'autolink' => $this->flavor->escaper()->escapeVerbatim($this->stripControls((string)LeafText::of($node))),
             'abbreviation', 'math' => $this->escapeText((string)LeafText::of($node)),
-            'ruby' => $this->escapeText(LeafText::ruby($node, $this->plainNodes(...))),
+            'ruby' => LeafText::ruby($node, $this->renderNodes(...)),
             default => $this->children($node),
         };
     }
