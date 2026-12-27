@@ -479,7 +479,11 @@ final class ChatRenderer implements OutputWriter
             if (!$node instanceof Node) {
                 continue;
             }
-            [$innerCount, $innerBytes] = $this->measure($node->children ?? [], $scope);
+            $inner = $node->children ?? [];
+            foreach (['pairs', 'base', 'annotation'] as $slot) {
+                $inner = [...$inner, ...(is_array($node->f[$slot] ?? null) ? $node->f[$slot] : [])];
+            }
+            [$innerCount, $innerBytes] = $this->measure($inner, $scope);
             $count += 1 + $innerCount;
             $bytes += $innerBytes;
             $reference = $this->reference($node, $scope);
@@ -558,7 +562,7 @@ final class ChatRenderer implements OutputWriter
             // An address: a delimiter escape inside it would change it.
             'autolink' => $this->flavor->escaper()->escapeVerbatim($this->stripControls((string)LeafText::of($node))),
             'abbreviation', 'math' => $this->escapeText((string)LeafText::of($node)),
-            'ruby' => LeafText::ruby($node, $this->renderNodes(...)),
+            'ruby' => $this->escapeText(LeafText::ruby($node, $this->plainNodes(...))),
             default => $this->children($node),
         };
     }

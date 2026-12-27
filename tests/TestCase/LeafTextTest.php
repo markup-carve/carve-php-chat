@@ -95,6 +95,23 @@ final class LeafTextTest extends TestCase
         }
     }
 
+    public function testDirectiveIsKeptWhateverStandsAroundIt(): void
+    {
+        $flavor = (new FlavorRegistry())->get('slack');
+        $sources = [
+            '{{ "$note" }}' => '{{ $note }}',
+            "{#example}\n{{ missing.crv }}" => '{{ missing.crv }}',
+            "{{ x.crv @code }}\n^ cap" => '{{ x.crv @code }}',
+        ];
+
+        foreach ($sources as $source => $directive) {
+            $document = Carve::parse($source);
+
+            self::assertStringStartsWith($directive . "\n", (new ChatRenderer($flavor))->render($document));
+            self::assertStringContainsString($directive, (new ChatPreviewRenderer($flavor))->render($document));
+        }
+    }
+
     public function testEmptyExpandedIncludeWritesNothing(): void
     {
         $document = Carve::parse("a\n\n{{ e.crv }}\n\nb", new Options(includes: new Includes(

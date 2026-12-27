@@ -5,9 +5,8 @@ declare(strict_types=1);
 namespace MarkupCarve\Chat;
 
 use Closure;
-use MarkupCarve\Carve\Ast\Node\Document;
 use MarkupCarve\Carve\Ast\Node\IncludeNode;
-use MarkupCarve\Carve\Carve;
+use MarkupCarve\Carve\Html\Typed\TypedIncludeText;
 use MarkupCarve\Carve\Json\TreeEncoder;
 use MarkupCarve\Carve\Json\TypedTree;
 use MarkupCarve\Carve\Node;
@@ -41,17 +40,17 @@ final class LeafText
     }
 
     /**
-     * Each base with its annotation in parentheses, both written by `$render`.
+     * Each base with its annotation in parentheses, both given by `$text`.
      *
      * @param \MarkupCarve\Carve\Node $node
-     * @param \Closure(array<mixed>): string $render
+     * @param \Closure(array<mixed>): string $text
      */
-    public static function ruby(Node $node, Closure $render): string
+    public static function ruby(Node $node, Closure $text): string
     {
         $out = '';
         foreach ($node->f['pairs'] ?? [] as $pair) {
             if ($pair instanceof Node) {
-                $out .= $render($pair->f['base'] ?? []) . '(' . $render($pair->f['annotation'] ?? []) . ')';
+                $out .= $text($pair->f['base'] ?? []) . '(' . $text($pair->f['annotation'] ?? []) . ')';
             }
         }
 
@@ -71,7 +70,6 @@ final class LeafText
             return null;
         }
 
-        // A caption stands on the lines below the directive.
-        return explode("\n", Carve::write(new Document([$include])), 2)[0];
+        return (new TypedIncludeText())->text($include);
     }
 }
