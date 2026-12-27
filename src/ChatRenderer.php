@@ -125,7 +125,7 @@ final class ChatRenderer implements OutputWriter
     private array $references = [];
 
     /**
-     * Heading fragments by their case-folded text, for a reference a snippet copies that no definition names.
+     * Heading fragments by their folded text, for a reference a snippet copies that no definition names.
      *
      * @var array<string, string>
      */
@@ -147,8 +147,8 @@ final class ChatRenderer implements OutputWriter
     private const CARVE_DELIMITERS = [
         'emphasis' => ['/', '/'],
         'strong' => ['*', '*'],
-        'underline' => ['_', '_'],
-        'strike' => ['~', '~'],
+        'underline' => ['{_', '_}'],
+        'strike' => ['{~', '~}'],
         'superscript' => ['{^', '^}'],
         'subscript' => ['{,', ',}'],
         'highlight' => ['{=', '=}'],
@@ -178,7 +178,12 @@ final class ChatRenderer implements OutputWriter
 
     public function renderResult(Document|Node $document, ?string $sourceFile = null): ChatResult
     {
-        $typedDocument = $document instanceof Document ? $document : TypedTree::fromInternal($document, null);
+        $fragment = $document instanceof Node && $document->type !== 'document';
+        $typedDocument = match (true) {
+            $document instanceof Document => $document,
+            $fragment => Carve::parse(''),
+            default => TypedTree::fromInternal($document, null),
+        };
         $document = $document instanceof Document ? TypedSources::internal($document) : $document;
         $this->xrefLabels = $this->xrefCache[$typedDocument] ?? new XrefLabels($typedDocument);
         $this->xrefCache[$typedDocument] = $this->xrefLabels;
@@ -194,7 +199,7 @@ final class ChatRenderer implements OutputWriter
         $sourceBytes = $document->f['srcByteLength'] ?? 0;
         $this->snippetByteBudget = max(self::SNIPPET_TEXT_BYTES, (is_int($sourceBytes) ? $sourceBytes : 0) * 8);
         $this->collectSnippets($document->children ?? [], [0]);
-        $this->indexPositions($document, json_decode(Carve::encodeTree($typedDocument), true), $sourceFile);
+        $this->indexPositions($document, $fragment ? null : json_decode(Carve::encodeTree($typedDocument), true), $sourceFile);
         $text = $this->renderNode($document);
         if ($this->appendix !== []) {
             $lines = [];
@@ -281,11 +286,11 @@ final class ChatRenderer implements OutputWriter
             return $this->snippetUse($node);
         }
         if ($type === 'inline_extension') {
-            $key = $type . ':' . ($node->f['name'] ?? '');
-            $content = $this->children($node);
+            $key = $this->entryKey($node);
             if (!$this->flavor->supports($key)) {
-                return $content;
+                return $this->fallback($node);
             }
+            $content = $this->children($node);
             if ($this->rangeMode) {
                 return $this->markStyled($key, $content);
             }
@@ -338,9 +343,19 @@ final class ChatRenderer implements OutputWriter
         };
     }
 
+    /**
+     * The flavor entry of a node: for an inline extension its own, else that of every inline extension.
+     */
+    private function entryKey(Node $node): string
+    {
+        $key = $node->type . ':' . ($node->f['name'] ?? '');
+
+        return $node->type === 'inline_extension' && $this->flavor->emission($key) !== null ? $key : $node->type;
+    }
+
     private function fallback(Node $node): string
     {
-        $type = $node->type;
+        $type = $this->entryKey($node);
         $fallback = $this->flavor->fallbackEnum($type);
         $this->recordLoss($node, $fallback);
         $content = match (true) {
@@ -348,7 +363,8 @@ final class ChatRenderer implements OutputWriter
             $type === 'footnote_ref' && $fallback === Fallback::Inline => $this->template($node, $this->escapeText($this->footnoteRef($node))),
             $type === 'footnote_ref' => $this->escapeText($this->footnoteRef($node)),
             $fallback === Fallback::CodeBlock => $type === 'table' ? $this->table($node) : $this->fence(trim($this->children($node))),
-            $fallback === Fallback::Appendix => $this->appendix($node),
+            // An extension or a link gets no marker, so its content stays in place.
+            $fallback === Fallback::Appendix => in_array($node->type, ['inline_extension', 'link'], true) ? $this->children($node) : $this->appendix($node),
             $fallback === Fallback::Carve => $this->carve($node),
             $fallback === Fallback::Inline => $this->inlineFallback($node),
             $fallback === Fallback::Unwrap => $this->unwrap($node),
@@ -365,7 +381,7 @@ final class ChatRenderer implements OutputWriter
     private function recordLoss(Node $node, Fallback $fallback, ?string $reason = null): void
     {
         $position = $this->positions[spl_object_id($node)] ?? [];
-        $this->losses[] = new Loss($node->type, $position['startLine'] ?? null, $fallback, $reason ?? sprintf('Node "%s" is not native in %s.', $node->type, $this->flavor->id()), $node->file, $this->includeSites[spl_object_id($node)] ?? null);
+        $this->losses[] = new Loss($node->type, $position['startLine'] ?? null, $fallback, $reason ?? sprintf('Node "%s" is not native in %s.', $this->entryKey($node), $this->flavor->id()), $node->file, $this->includeSites[spl_object_id($node)] ?? null);
     }
 
     private function unwrap(Node $node): string
@@ -600,11 +616,11 @@ final class ChatRenderer implements OutputWriter
     }
 
     /**
-     * C2-I-079 folds a label by case; C2-I-084 compares it with a heading in NFC.
+     * C2-I-079 folds the white space of a label and keeps its case; C2-I-084 compares it with a heading in NFC.
      */
     private static function labelKey(string $label): string
     {
-        $folded = mb_convert_case(trim((string)preg_replace('/\s+/u', ' ', $label)), MB_CASE_FOLD);
+        $folded = trim((string)preg_replace('/\s+/u', ' ', $label));
 
         return (string)(Normalizer::normalize($folded) ?: $folded);
     }
@@ -1131,7 +1147,7 @@ final class ChatRenderer implements OutputWriter
 
     private function template(Node $node, string $content, string $hashes = ''): string
     {
-        $config = $this->flavor->emission($node->type) ?? [];
+        $config = $this->flavor->emission($this->entryKey($node)) ?? [];
         $template = (string)($config['template'] ?? '{content}');
         $url = $this->linkField($node, 'href') ?: $this->linkField($node, 'src');
         $alt = (string)($node->f['alt'] ?? '');

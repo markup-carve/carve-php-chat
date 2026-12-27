@@ -53,6 +53,8 @@ final readonly class ChatFlavor
      */
     public static function fromArray(array $data, ?ChatFlavor $parent = null): self
     {
+        $ownStyle = $data['link']['style'] ?? null;
+        $ownSupport = $data['nodes']['link']['support'] ?? null;
         if ($parent !== null) {
             $data = self::mergeParent($parent->toArray(), $data);
         }
@@ -67,7 +69,9 @@ final readonly class ChatFlavor
         if ($style === null) {
             throw new InvalidFlavorException(sprintf('Unknown link style in flavor "%s".', $id));
         }
-        if ($style !== LinkStyle::None) {
+        // A link style makes links native, unless the flavor itself, or the parent it takes the style from, says otherwise.
+        $decided = isset($nodes['link']['support']) && ($ownStyle === null || $ownSupport !== null);
+        if ($style !== LinkStyle::None && !$decided) {
             $nodes['link']['support'] = self::SUPPORT_NATIVE;
         }
 

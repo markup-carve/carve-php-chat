@@ -9,6 +9,7 @@ use MarkupCarve\Carve\Carve;
 use MarkupCarve\Carve\Extension\Tabs;
 use MarkupCarve\Carve\Include\IncludeRequest;
 use MarkupCarve\Carve\Include\IncludeResponse;
+use MarkupCarve\Carve\Json\TypedSources;
 use MarkupCarve\Carve\Node;
 use MarkupCarve\Carve\Option\Includes;
 use MarkupCarve\Carve\Options;
@@ -288,7 +289,7 @@ final class ChatRendererTest extends TestCase
         $document = Carve::parse("# Heading\n\n" . '{$x}: [Heading][] and [heading][]' . "\n\n" . 'Use {{ $x }}.' . "\n");
 
         self::assertStringContainsString(
-            'Use <#Heading|Heading> and <#Heading|heading>.',
+            'Use <#Heading|Heading> and heading.',
             (new ChatRenderer((new FlavorRegistry())->get('slack')))->render($document),
         );
     }
@@ -809,5 +810,26 @@ final class ChatRendererTest extends TestCase
                 $id . ' leaves an empty parenthesis behind',
             );
         }
+    }
+
+    public function testFragmentRendersInBothOutputModes(): void
+    {
+        $fragment = TypedSources::internal(Carve::parse('hi *there*'))->children[0] ?? null;
+        self::assertNotNull($fragment);
+        $registry = new FlavorRegistry();
+
+        self::assertSame("hi *there*\n", (new ChatRenderer($registry->get('slack')))->render($fragment));
+        self::assertSame("hi there\n", (new ChatRenderer($registry->get('signal')))->render($fragment));
+        self::assertSame(
+            "<div class=\"chat-plain\">hi <strong>there</strong>\n</div>",
+            (new ChatPreviewRenderer($registry->get('signal')))->render($fragment),
+        );
+    }
+
+    public function testCarveFallbackWritesDelimitersThatCarveReads(): void
+    {
+        $document = Carve::parse('{_under_}');
+
+        self::assertSame("{_under_}\n", (new ChatRenderer((new FlavorRegistry())->get('slack')))->render($document));
     }
 }

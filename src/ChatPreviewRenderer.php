@@ -422,9 +422,16 @@ final class ChatPreviewRenderer
 
     private function inlineExtension(Node $node): string
     {
+        $key = 'inline_extension:' . ($node->f['name'] ?? '');
+        if ($this->flavor->emission($key) === null) {
+            $key = 'inline_extension';
+        }
+        if (!$this->flavor->supports($key) && $this->flavor->fallbackEnum($key) === Fallback::Drop) {
+            return '';
+        }
         $content = $this->children($node);
 
-        return ($node->f['name'] ?? '') === 'spoiler' && $this->flavor->supports(self::SPOILER_KEY)
+        return ($node->f['name'] ?? '') === 'spoiler' && $this->flavor->supports($key)
             ? '<span class="spoiler">' . $content . '</span>' : $content;
     }
 
@@ -501,16 +508,25 @@ final class ChatPreviewRenderer
 
     private function link(Node $node): string
     {
+        $native = $this->flavor->supports('link');
+        $fallback = $this->flavor->fallbackEnum('link');
+        if (!$native && $fallback === Fallback::Drop) {
+            return '';
+        }
         $inner = $this->children($node);
         $url = (string)($node->f['href'] ?? '');
         $safe = $this->sanitizeUrl($url);
-        $inlined = $this->flavor->linkStyle() === LinkStyle::None;
         if ($safe === '') {
             return $inner;
         }
         $anchor = '<a href="' . $this->escape($safe) . '" rel="nofollow noopener" target="_blank">';
+        if ($native && $this->flavor->linkStyle() !== LinkStyle::None) {
+            return $anchor . $inner . '</a>';
+        }
+        $template = (string)(($this->flavor->emission('link') ?? [])['template'] ?? '');
+        $templated = $native || in_array($fallback, [Fallback::Inline, Fallback::Unwrap], true);
 
-        return $inlined ? $inner . ' (' . $anchor . $this->escape($url) . '</a>)' : $anchor . $inner . '</a>';
+        return $templated && str_contains($template, '{url}') ? $inner . ' (' . $anchor . $this->escape($url) . '</a>)' : $inner;
     }
 
     private function image(Node $node): string

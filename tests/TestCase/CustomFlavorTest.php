@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace MarkupCarve\Chat\Test\TestCase;
 
 use MarkupCarve\Carve\Carve;
+use MarkupCarve\Chat\ChatFlavor;
+use MarkupCarve\Chat\ChatPreviewRenderer;
 use MarkupCarve\Chat\ChatRenderer;
 use MarkupCarve\Chat\FlavorRegistry;
 use MarkupCarve\Chat\LinkStyle;
@@ -54,5 +56,103 @@ final class CustomFlavorTest extends TestCase
         $document = Carve::parse("> quoted\n");
 
         self::assertSame("| quoted\n", (new ChatRenderer($flavor))->render($document));
+    }
+
+    public function testUnsupportedExtensionReportsALossAndHonorsDrop(): void
+    {
+        $slack = (new FlavorRegistry())->get('slack');
+        $document = Carve::parse('a :spoiler[hidden] b');
+        $drop = ChatFlavor::fromArray(
+            ['id' => 'test', 'nodes' => ['inline_extension:spoiler' => ['support' => 'none', 'fallback' => 'drop']]],
+            $slack,
+        );
+
+        $kept = (new ChatRenderer($slack))->renderResult($document);
+        self::assertSame("a hidden b\n", $kept->text);
+        self::assertCount(1, $kept->lossesFor('inline_extension'));
+
+        $dropped = (new ChatRenderer($drop))->renderResult($document);
+        self::assertSame("a  b\n", $dropped->text);
+        self::assertCount(1, $dropped->lossesFor('inline_extension'));
+        self::assertSame('<p>a  b</p>', (new ChatPreviewRenderer($drop))->render($document));
+    }
+
+    public function testDeclaredLinkSupportWinsOverTheInheritedStyle(): void
+    {
+        $registry = new FlavorRegistry();
+        $child = ChatFlavor::fromArray(
+            ['id' => 'no-links', 'nodes' => ['link' => ['support' => 'none', 'fallback' => 'drop']]],
+            $registry->get('slack'),
+        );
+        $grandchild = ChatFlavor::fromArray(['id' => 'no-links-either'], $child);
+        $document = Carve::parse('a [site](https://a.org)');
+
+        self::assertSame("a\n", (new ChatRenderer($child))->render($document));
+        self::assertSame("a\n", (new ChatRenderer($grandchild))->render($document));
+        self::assertSame('<p>a </p>', (new ChatPreviewRenderer($child))->render($document));
+        self::assertTrue($registry->get('discord-bot')->supports('link'));
+    }
+
+    public function testReplacedParentReachesAChildThatWasReadBefore(): void
+    {
+        $registry = new FlavorRegistry();
+        $document = Carve::parse('*Hi*');
+        self::assertSame("**Hi**\n", (new ChatRenderer($registry->get('discord-bot')))->render($document));
+
+        $registry->register(ChatFlavor::fromArray(
+            ['id' => 'discord', 'nodes' => ['strong' => ['support' => 'native', 'open' => 'B(', 'close' => ')']]],
+            $registry->get('discord'),
+        ));
+
+        self::assertSame("B(Hi)\n", (new ChatRenderer($registry->get('discord-bot')))->render($document));
+    }
+
+    public function testAppendixLeavesExtensionsInPlace(): void
+    {
+        $flavor = ChatFlavor::fromArray(
+            ['id' => 'notes', 'nodes' => ['inline_extension' => ['support' => 'none', 'fallback' => 'appendix']]],
+            (new FlavorRegistry())->get('slack'),
+        );
+
+        $document = Carve::parse("a :spoiler[first] :spoiler[second] b[^x]\n\n[^x]: note");
+
+        self::assertSame("a first second b[1]\n\n[1] note\n", (new ChatRenderer($flavor))->render($document));
+    }
+
+    public function testPlainExtensionEntryAppliesToTheSpoilerPreview(): void
+    {
+        $flavor = ChatFlavor::fromArray(
+            ['id' => 'bars', 'nodes' => ['inline_extension' => ['support' => 'native', 'open' => '||', 'close' => '||']]],
+            (new FlavorRegistry())->get('slack'),
+        );
+        $document = Carve::parse(':spoiler[x]');
+
+        self::assertSame("||x||\n", (new ChatRenderer($flavor))->render($document));
+        self::assertSame('<p><span class="spoiler">x</span></p>', (new ChatPreviewRenderer($flavor))->render($document));
+    }
+
+    public function testUnsupportedLinkFollowsItsFallbackInMessageAndPreview(): void
+    {
+        $document = Carve::parse('[first](https://a.org) [second](https://b.org)');
+        $anchor = static fn (string $url): string => '<a href="' . $url . '" rel="nofollow noopener" target="_blank">' . $url . '</a>';
+        $cases = [
+            'unwrap' => ['{content}', "first second\n", '<p>first second</p>'],
+            'appendix' => ['{content} ({url})', "first second\n", '<p>first second</p>'],
+            'inline' => [
+                '{content} ({url})',
+                "first (https://a.org) second (https://b.org)\n",
+                '<p>first (' . $anchor('https://a.org') . ') second (' . $anchor('https://b.org') . ')</p>',
+            ],
+        ];
+
+        foreach ($cases as $fallback => [$template, $message, $preview]) {
+            $flavor = ChatFlavor::fromArray(
+                ['id' => $fallback, 'nodes' => ['link' => ['support' => 'none', 'fallback' => $fallback, 'template' => $template]]],
+                (new FlavorRegistry())->get('slack'),
+            );
+
+            self::assertSame($message, (new ChatRenderer($flavor))->render($document), $fallback);
+            self::assertSame($preview, (new ChatPreviewRenderer($flavor))->render($document), $fallback);
+        }
     }
 }

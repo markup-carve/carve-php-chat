@@ -26,7 +26,7 @@ $writer = new ChatRenderer((new FlavorRegistry())->get('slack'));
 echo $writer->render($tree);
 
 $writers = Carve::writers()->register($writer);
-echo Carve::writeTo($writer->target(), $tree, [], $writers);
+echo Carve::writeTo($writer->target(), $tree, null, $writers);
 ```
 
 For a loss report, call `$writer->renderResult($tree)`. Its result includes the message, losses, and style ranges. The [guide](docs/guide.md) covers flavor choices, includes, and secure previews.

@@ -33,7 +33,7 @@ echo (new ChatRenderer($flavor))->render($document);
 ```php
 $writer = new ChatRenderer($flavor);
 $writers = Carve::writers()->register($writer);
-echo Carve::writeTo($writer->target(), $document, [], $writers);
+echo Carve::writeTo($writer->target(), $document, null, $writers);
 ```
 
 ### Knowing what was lost
@@ -51,7 +51,16 @@ foreach ($result->losses as $loss) {
 }
 ```
 
-`sourceLine` comes from the 0.2 tree position. `file` names the included file a node came from. For `includedBy` site names, pass the top-level file ID to `renderResult($document, "main.crv")`; each entry then gives `file`, `line`, and `column` in outermost-first order. Parse includes through `Carve::parse($source, ["includes" => ["resolver" => $resolver, "file" => "main.crv"]])`, where the resolver implements `IncludeResolver` and returns a `text` and stable `id`. An include that was not expanded stays in the message as its directive and is reported as an `include` loss.
+`sourceLine` comes from the 0.2 tree position. `file` names the included file a node came from. For `includedBy` site names, pass the top-level file ID to `renderResult($document, "main.crv")`; each entry then gives `file`, `line`, and `column` in outermost-first order. The resolver implements `IncludeResolver` and returns a `text` and stable `id`:
+
+```php
+use MarkupCarve\Carve\Option\Includes;
+use MarkupCarve\Carve\Options;
+
+$document = Carve::parse($source, new Options(includes: new Includes($resolver, file: 'main.crv')));
+```
+
+An include that was not expanded stays in the message as its directive and is reported as an `include` loss.
 
 Chat and preview table writers expand merged cells with the engine's public `Carve::tableGrid()` API, so each occupied row and column slot appears in the output.
 
@@ -188,6 +197,8 @@ extension, and several targets have a real spoiler of their own:
 ```json
 "inline_extension:spoiler": { "support": "native", "open": "||", "close": "||" }
 ```
+
+An extension without an entry of its own follows the plain `inline_extension` entry.
 
 A div that names itself keeps that name as a leading label, because chat has no
 box to draw around it: `::: warning` becomes a `Warning:` line, and a titled
