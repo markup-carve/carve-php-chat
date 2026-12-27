@@ -422,6 +422,13 @@ final class ChatPreviewRenderer
 
     private function inlineExtension(Node $node): string
     {
+        $key = 'inline_extension:' . ($node->f['name'] ?? '');
+        if ($this->flavor->emission($key) === null) {
+            $key = 'inline_extension';
+        }
+        if (!$this->flavor->supports($key) && $this->flavor->fallbackEnum($key) === Fallback::Drop) {
+            return '';
+        }
         $content = $this->children($node);
 
         return ($node->f['name'] ?? '') === 'spoiler' && $this->flavor->supports(self::SPOILER_KEY)

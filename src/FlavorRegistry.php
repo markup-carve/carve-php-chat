@@ -12,9 +12,18 @@ final class FlavorRegistry
     private string $bundledDir;
 
     /**
+     * The flavors handed to `register()`.
+     *
      * @var array<string, \MarkupCarve\Chat\ChatFlavor>
      */
-    private array $flavors = [];
+    private array $registered = [];
+
+    /**
+     * The flavors resolved from their definitions, emptied on every change because a child holds its parent's entries.
+     *
+     * @var array<string, \MarkupCarve\Chat\ChatFlavor>
+     */
+    private array $resolved = [];
 
     /**
      * @var array<string, array<string, mixed>>
@@ -34,12 +43,13 @@ final class FlavorRegistry
 
     public function has(string $id): bool
     {
-        return isset($this->flavors[$id]) || isset($this->definitions[$id]);
+        return isset($this->registered[$id]) || isset($this->definitions[$id]);
     }
 
     public function register(ChatFlavor $flavor): void
     {
-        $this->flavors[$flavor->id()] = $flavor;
+        $this->registered[$flavor->id()] = $flavor;
+        $this->resolved = [];
     }
 
     /**
@@ -57,7 +67,8 @@ final class FlavorRegistry
             : pathinfo($path, PATHINFO_FILENAME);
 
         $this->definitions[$id] = $data;
-        unset($this->flavors[$id]);
+        unset($this->registered[$id]);
+        $this->resolved = [];
 
         return $this->resolve($id, []);
     }
@@ -67,7 +78,7 @@ final class FlavorRegistry
      */
     public function ids(): array
     {
-        $ids = array_values(array_unique(array_merge(array_keys($this->definitions), array_keys($this->flavors))));
+        $ids = array_values(array_unique(array_merge(array_keys($this->definitions), array_keys($this->registered))));
         sort($ids);
 
         return $ids;
@@ -81,8 +92,9 @@ final class FlavorRegistry
      */
     private function resolve(string $id, array $stack): ChatFlavor
     {
-        if (isset($this->flavors[$id])) {
-            return $this->flavors[$id];
+        $flavor = $this->registered[$id] ?? $this->resolved[$id] ?? null;
+        if ($flavor !== null) {
+            return $flavor;
         }
         if (!isset($this->definitions[$id])) {
             throw new InvalidFlavorException(sprintf('Unknown flavor "%s".', $id));
@@ -98,7 +110,7 @@ final class FlavorRegistry
         }
 
         $flavor = ChatFlavor::fromArray($data, $parent);
-        $this->flavors[$id] = $flavor;
+        $this->resolved[$id] = $flavor;
 
         return $flavor;
     }
