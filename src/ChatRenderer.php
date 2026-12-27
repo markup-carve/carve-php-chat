@@ -1111,7 +1111,7 @@ final class ChatRenderer implements OutputWriter
             $start = $open[$id];
             unset($open[$id]);
             if (strlen($clean) > $start) {
-                $spans[] = [$start, strlen($clean) - $start, $this->styleNames[$id], $this->styleData[$id] ?? []];
+                $spans[] = [$start, strlen($clean), $this->styleNames[$id], $this->styleData[$id] ?? []];
             }
         }
 
@@ -1119,33 +1119,18 @@ final class ChatRenderer implements OutputWriter
         // the preview would nest them inside out.
         usort($spans, static fn (array $a, array $b): int => $a[0] <=> $b[0] ?: $b[1] <=> $a[1]);
 
+        $offsets = OffsetMap::fromBytes($clean, [...array_column($spans, 0), ...array_column($spans, 1)], $this->flavor->offsetUnit());
         $ranges = [];
-        foreach ($spans as [$start, $len, $style, $data]) {
+        foreach ($spans as [$start, $end, $style, $data]) {
             $ranges[] = new StyleRange(
-                start: $this->countUnits(substr($clean, 0, $start)),
-                length: $this->countUnits(substr($clean, $start, $len)),
+                start: $offsets[$start],
+                length: $offsets[$end] - $offsets[$start],
                 style: $style,
                 data: $data,
             );
         }
 
         return [$clean, $ranges];
-    }
-
-    /**
-     * Measures a string in the flavor's offset unit.
-     *
-     * Telegram documents its entity offsets in UTF-16 code units, so a
-     * character outside the BMP counts as two. Measuring in the wrong unit
-     * shifts every range that follows such a character.
-     */
-    private function countUnits(string $text): int
-    {
-        return match ($this->flavor->offsetUnit()) {
-            OffsetUnit::Utf8 => strlen($text),
-            OffsetUnit::Codepoints => mb_strlen($text, 'UTF-8'),
-            OffsetUnit::Utf16 => (int)(strlen(mb_convert_encoding($text, 'UTF-16LE', 'UTF-8')) / 2),
-        };
     }
 
     /**

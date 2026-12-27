@@ -221,6 +221,13 @@ final class ChatPreviewRenderer
     {
         $text = $result->text;
 
+        $borders = [];
+        foreach ($result->ranges as $range) {
+            $borders[] = $range->start;
+            $borders[] = $range->start + $range->length;
+        }
+        $bytes = OffsetMap::toBytes($text, $borders, $this->flavor->offsetUnit());
+
         $opens = [];
         $closes = [];
         foreach ($result->ranges as $range) {
@@ -228,8 +235,8 @@ final class ChatPreviewRenderer
             if ($tags === null) {
                 continue;
             }
-            $opens[$this->byteOffset($text, $range->start)][] = $tags[0];
-            $closes[$this->byteOffset($text, $range->start + $range->length)][] = $tags[1];
+            $opens[$bytes[$range->start]][] = $tags[0];
+            $closes[$bytes[$range->start + $range->length]][] = $tags[1];
         }
 
         $out = '';
@@ -311,22 +318,6 @@ final class ChatPreviewRenderer
         }
 
         return '';
-    }
-
-    /**
-     * Converts an offset in the flavor's unit to a byte offset into the body.
-     */
-    private function byteOffset(string $text, int $offset): int
-    {
-        return match ($this->flavor->offsetUnit()) {
-            OffsetUnit::Utf8 => $offset,
-            OffsetUnit::Codepoints => strlen((string)mb_substr($text, 0, $offset, 'UTF-8')),
-            OffsetUnit::Utf16 => strlen((string)mb_convert_encoding(
-                substr((string)mb_convert_encoding($text, 'UTF-16LE', 'UTF-8'), 0, $offset * 2),
-                'UTF-8',
-                'UTF-16LE',
-            )),
-        };
     }
 
     private function children(Node $node): string

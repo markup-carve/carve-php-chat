@@ -6,6 +6,7 @@ namespace MarkupCarve\Chat\Test\TestCase;
 
 use MarkupCarve\Carve\Carve;
 use MarkupCarve\Chat\ChatFlavor;
+use MarkupCarve\Chat\ChatPreviewRenderer;
 use MarkupCarve\Chat\ChatRenderer;
 use MarkupCarve\Chat\Exception\InvalidFlavorException;
 use MarkupCarve\Chat\FlavorRegistry;
@@ -196,5 +197,64 @@ final class StyleRangeTest extends TestCase
         $data['offsets'] = $unit->value;
 
         return ChatFlavor::fromArray($data);
+    }
+
+    /**
+     * Umlauts, CJK and emoji differ in bytes, code points and UTF-16 units, so nested, adjacent and repeated borders
+     * must still select the same words.
+     */
+    #[DataProvider('everyUnit')]
+    public function testRangesAndPreviewAgreeOnMixedWidthText(OffsetUnit $unit, string $encoding, int $width): void
+    {
+        $flavor = $this->signalWithUnit($unit);
+        $document = Carve::parse("\u{1F44D}{*\u{e4}{/\u{65e5}\u{1F44D}/}*}{/x/} `\u{1F44D}` {~\u{e9}~}\u{1F44D}");
+        $result = (new ChatRenderer($flavor))->renderResult($document);
+        $encoded = mb_convert_encoding($result->text, $encoding, 'UTF-8');
+        $selected = [];
+        foreach ($result->ranges as $range) {
+            $selected[] = $range->style . ' ' . mb_convert_encoding(substr($encoded, $range->start * $width, $range->length * $width), 'UTF-8', $encoding);
+        }
+
+        self::assertSame(["BOLD \u{e4}\u{65e5}\u{1F44D}", "ITALIC \u{65e5}\u{1F44D}", 'ITALIC x', "MONOSPACE \u{1F44D}", "STRIKETHROUGH \u{e9}"], $selected);
+        self::assertSame(
+            "<div class=\"chat-plain\">\u{1F44D}<strong>\u{e4}<em>\u{65e5}\u{1F44D}</em></strong><em>x</em> <code>\u{1F44D}</code> <s>\u{e9}</s>\u{1F44D}\n</div>",
+            (new ChatPreviewRenderer($flavor))->render($document),
+        );
+    }
+
+    /**
+     * @return array<string, array{\MarkupCarve\Chat\OffsetUnit, string, int}>
+     */
+    public static function everyUnit(): array
+    {
+        return [
+            'utf16' => [OffsetUnit::Utf16, 'UTF-16LE', 2],
+            'codepoints' => [OffsetUnit::Codepoints, 'UTF-32LE', 4],
+            'utf8' => [OffsetUnit::Utf8, 'UTF-8', 1],
+        ];
+    }
+
+    /**
+     * Byte offsets need no conversion, so they give the time that the other units may exceed only by one pass.
+     */
+    public function testOffsetsAreConvertedInOnePass(): void
+    {
+        $document = Carve::parse(str_repeat(str_repeat("\u{1F44D} a ", 80) . '*bold* ', 500));
+        $renders = [
+            'message' => static fn (ChatFlavor $flavor): object => (new ChatRenderer($flavor))->renderResult($document),
+            'preview' => static fn (ChatFlavor $flavor): string => (new ChatPreviewRenderer($flavor))->render($document),
+        ];
+        foreach ($renders as $name => $render) {
+            $times = [];
+            foreach (OffsetUnit::cases() as $unit) {
+                $flavor = $this->signalWithUnit($unit);
+                $start = hrtime(true);
+                $render($flavor);
+                $times[$unit->value] = hrtime(true) - $start;
+            }
+
+            self::assertLessThan(5 * $times['utf8'], $times['utf16'], $name);
+            self::assertLessThan(5 * $times['utf8'], $times['codepoints'], $name);
+        }
     }
 }
