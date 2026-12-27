@@ -117,12 +117,10 @@ final class ChatRendererTest extends TestCase
         $first = Carve::parse("{#h}\n= One\n\nSee </#h>.\n");
         $second = Carve::parse("{#h}\n= Two\n\nSee </#h>.\n");
 
-        self::assertStringContainsString('See One.', $writer->render($first));
-        self::assertStringContainsString('See One.', $writer->render($first));
-        self::assertStringContainsString('See Two.', $writer->render($second));
-        self::assertStringContainsString('See One.', $preview->render($first));
-        self::assertStringContainsString('See One.', $preview->render($first));
-        self::assertStringContainsString('See Two.', $preview->render($second));
+        foreach ([[$first, 'See One.'], [$first, 'See One.'], [$second, 'See Two.']] as [$document, $expected]) {
+            self::assertStringContainsString($expected, $writer->render($document));
+            self::assertStringContainsString($expected, $preview->render($document));
+        }
     }
 
     public function testTypedCrossReferenceInSnippetResolvesAtUse(): void
