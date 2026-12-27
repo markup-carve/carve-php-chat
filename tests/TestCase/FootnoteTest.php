@@ -95,10 +95,11 @@ final class FootnoteTest extends TestCase
             (new FlavorRegistry())->get('slack'),
         );
 
-        self::assertSame(
-            "```\na  b\n```\n",
-            (new ChatRenderer($flavor))->render(Carve::parse("| a[^x] | b^[two] |\n\n[^x]: one")),
-        );
+        $result = (new ChatRenderer($flavor))->renderResult(Carve::parse("| a[^x] | b^[two] |\n\n[^x]: one"));
+
+        self::assertSame("```\na  b\n```\n", $result->text);
+        self::assertCount(1, $result->lossesFor('footnote_ref'));
+        self::assertCount(1, $result->lossesFor('inline_footnote'));
     }
 
     /**

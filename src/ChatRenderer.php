@@ -922,8 +922,12 @@ final class ChatRenderer implements OutputWriter
                 ?? $this->snippetLiteral($node);
         }
         if (in_array($node->type, ['footnote_ref', 'inline_footnote'], true)) {
-            $dropped = !$this->flavor->supports($node->type) && $this->flavor->fallbackEnum($node->type) === Fallback::Drop;
-            if ($this->indexing || $dropped) {
+            if ($this->indexing) {
+                return '';
+            }
+            if (!$this->flavor->supports($node->type) && $this->flavor->fallbackEnum($node->type) === Fallback::Drop) {
+                $this->recordLoss($node, Fallback::Drop);
+
                 return '';
             }
         }
