@@ -88,6 +88,38 @@ final class FootnoteTest extends TestCase
         self::assertSame("A[1]\n\n[1] one\n", (new ChatRenderer($flavor))->render(Carve::parse("A[^x]\n\n[^x]: one")));
     }
 
+    public function testAReferenceKeepsItsNoteUnderEveryFallback(): void
+    {
+        foreach (['appendix', 'inline', 'unwrap', 'carve', 'codeblock'] as $fallback) {
+            $flavor = ChatFlavor::fromArray(
+                ['id' => 'custom', 'nodes' => ['footnote_ref' => ['support' => 'none', 'fallback' => $fallback]]],
+                (new FlavorRegistry())->get('slack'),
+            );
+
+            self::assertSame("A[1] B[1].\n\n[1] first\n", (new ChatRenderer($flavor))->render(Carve::parse("A[^x] B[^x].\n\n[^x]: first")), $fallback);
+        }
+    }
+
+    public function testAnInlineFallbackPutsTheMarkerInItsTemplate(): void
+    {
+        $flavor = ChatFlavor::fromArray(
+            ['id' => 'custom', 'nodes' => ['footnote_ref' => ['support' => 'none', 'fallback' => 'inline', 'template' => '(see {content})']]],
+            (new FlavorRegistry())->get('slack'),
+        );
+
+        self::assertSame("A(see [1])\n\n[1] first\n", (new ChatRenderer($flavor))->render(Carve::parse("A[^x]\n\n[^x]: first")));
+    }
+
+    public function testAReferenceUsesTheKeyOfANativeDefinition(): void
+    {
+        $flavor = ChatFlavor::fromArray(
+            ['id' => 'custom', 'nodes' => ['footnote' => ['support' => 'native']]],
+            (new FlavorRegistry())->get('slack'),
+        );
+
+        self::assertSame("A[a] B[1]\n\n[a]: first\n\n[1] second\n", (new ChatRenderer($flavor))->render(Carve::parse("A[^a] B^[second]\n\n[^a]: first")));
+    }
+
     public function testDroppedReferencesAreDroppedInTableCellsToo(): void
     {
         $drop = ['support' => 'none', 'fallback' => 'drop'];

@@ -343,13 +343,15 @@ final class ChatRenderer implements OutputWriter
         $type = $node->type;
         $fallback = $this->flavor->fallbackEnum($type);
         $this->recordLoss($node, $fallback);
-        $content = match ($fallback) {
-            Fallback::Drop => '',
-            Fallback::CodeBlock => $type === 'table' ? $this->table($node) : $this->fence(trim($this->children($node))),
-            Fallback::Appendix => $this->appendix($node),
-            Fallback::Carve => $this->carve($node),
-            Fallback::Inline => $this->inlineFallback($node),
-            Fallback::Unwrap => $this->unwrap($node),
+        $content = match (true) {
+            $fallback === Fallback::Drop => '',
+            $type === 'footnote_ref' && $fallback === Fallback::Inline => $this->template($node, $this->escapeText($this->footnoteRef($node))),
+            $type === 'footnote_ref' => $this->escapeText($this->footnoteRef($node)),
+            $fallback === Fallback::CodeBlock => $type === 'table' ? $this->table($node) : $this->fence(trim($this->children($node))),
+            $fallback === Fallback::Appendix => $this->appendix($node),
+            $fallback === Fallback::Carve => $this->carve($node),
+            $fallback === Fallback::Inline => $this->inlineFallback($node),
+            $fallback === Fallback::Unwrap => $this->unwrap($node),
         };
         if ($this->rangeMode && $content !== '') {
             $trimmed = rtrim($content, "\n");
@@ -378,7 +380,6 @@ final class ChatRenderer implements OutputWriter
             'mention' => $this->mention($node),
             'tag' => '#' . $this->escapeText((string)($node->f['name'] ?? '')),
             'comment', 'raw_block' => '',
-            'footnote_ref' => $this->escapeText($this->footnoteRef($node)),
             'code_block', 'code', 'math', 'raw_inline', 'raw_text', 'citation_group' => $this->escapeText($this->value($node)),
             'table_head', 'table_body', 'table_foot', 'cell_paragraph', 'table_cell', 'table_row', 'list_item' => $this->children($node),
             'block_extension' => $this->extension($node),
@@ -951,7 +952,7 @@ final class ChatRenderer implements OutputWriter
             }
             [$definition, $scope] = $this->footnotes[$id][$key];
             if (!$this->goesToAppendix($definition)) {
-                return '[' . ($node->f['number'] ?? $key) . ']';
+                return '[' . $key . ']';
             }
 
             return '[' . ($this->footnoteNumbers[spl_object_id($definition)] ??= $this->addNote($definition, $scope, [])) . ']';
