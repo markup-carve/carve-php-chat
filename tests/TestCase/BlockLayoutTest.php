@@ -50,6 +50,26 @@ final class BlockLayoutTest extends TestCase
                 "one\n\n  two\n\nnext\n",
                 '<p>one<br><br>  two</p><p>next</p>',
             ],
+            'line block with two blank lines' => [
+                "::: |\none\n\n\ntwo\n:::",
+                "one\n\n\ntwo\n",
+                '<p>one<br><br><br>two</p>',
+            ],
+            'image caption in a list' => [
+                "- ![photo](https://a.org/plot.png)\n  ^ Sales",
+                "- photo (https://a.org/plot.png)\n\n  Sales\n",
+                '<div>- photo (https://a.org/plot.png)<p>Sales</p></div>',
+            ],
+            'empty code block' => [
+                "a\n\n```\n```\n\nb",
+                "a\n\n```\n\n```\n\nb\n",
+                '<p>a</p><pre><code></code></pre><p>b</p>',
+            ],
+            'code behind a nested list' => [
+                "- a\n  - b\n  ```\n  x\n  ```",
+                "- a\n  - b\n  ```\n  x\n  ```\n",
+                '<div>- a<div>- b</div><pre><code>x</code></pre></div>',
+            ],
             'definition list' => [
                 ":: term\n:: other\n: value\n\nnext",
                 "term\nother\nvalue\n\nnext\n",
@@ -92,7 +112,32 @@ final class BlockLayoutTest extends TestCase
             (new FlavorRegistry())->get('slack'),
         );
 
+        $document = Carve::parse("a\n\n```\nx\n```\n^ Warning");
+        $noCaption = ChatFlavor::fromArray(
+            ['id' => 'no-captions', 'nodes' => ['caption' => ['support' => 'none', 'fallback' => 'drop']]],
+            (new FlavorRegistry())->get('slack'),
+        );
+
         self::assertSame("a\n", (new ChatRenderer($flavor))->render(Carve::parse("a\n\n| 2 | mg |\n^ Adults only")));
+        self::assertSame("a\n\n```\nx\n```\n", (new ChatRenderer($noCaption))->render($document));
+        self::assertSame('<p>a</p><pre><code>x</code></pre>', (new ChatPreviewRenderer($noCaption))->render($document));
+    }
+
+    public function testEmptyCodeBlockAddsNoBlankLinesToRanges(): void
+    {
+        $flavor = (new FlavorRegistry())->get('signal');
+
+        self::assertSame("x\n", (new ChatRenderer($flavor))->render(Carve::parse("```\n```\n\nx")));
+    }
+
+    public function testCustomTildeFenceKeepsItsLanguage(): void
+    {
+        $flavor = ChatFlavor::fromArray(
+            ['id' => 'tildes', 'nodes' => ['code_block' => ['support' => 'native', 'open' => '~~~', 'close' => '~~~']]],
+            (new FlavorRegistry())->get('discord'),
+        );
+
+        self::assertSame("~~~php\nx\n~~~\n", (new ChatRenderer($flavor))->render(Carve::parse("```php\nx\n```")));
     }
 
     public function testRangesKeepBlankCodeLines(): void

@@ -27,7 +27,7 @@ final class ChatRenderer implements OutputWriter
     public const MAX_RENDER_DEPTH = 512;
 
     /**
-     * Stands on a blank line of code until the blank lines between blocks are normalized. Document text cannot hold it.
+     * Stands on a blank line of code or of a line block until the blank lines between blocks are normalized. Document text cannot hold it.
      *
      * @var string
      */
@@ -642,7 +642,7 @@ final class ChatRenderer implements OutputWriter
     {
         // C2-B-222: the value ends with the line feed that the closing fence stands behind.
         $value = $this->stripControls((string)preg_replace('/\n\z/', '', $this->value($node)));
-        $content = $this->verbatimLines(explode("\n", $this->flavor->escaper()->escapeVerbatim($value)));
+        $content = $value === '' ? '' : $this->verbatimLines(explode("\n", $this->flavor->escaper()->escapeVerbatim($value)));
         if ($this->rangeMode) {
             $data = [];
             if (is_string($node->f['syntax'] ?? null)) {
@@ -679,12 +679,14 @@ final class ChatRenderer implements OutputWriter
         $config = $this->flavor->emission('code_block') ?? [];
         $open = (string)($config['open'] ?? '```');
         $close = (string)($config['close'] ?? $open);
-        $fenced = $open !== '' && $open === str_repeat('`', strlen($open));
-        if ($fenced) {
+        if (str_starts_with($open, '`') && $open === str_repeat('`', strlen($open))) {
             $open = $close = str_repeat('`', max(strlen($open), $this->longestRun($content, '`') + 1));
         }
 
-        return $open . ($fenced ? $language : '') . "\n" . $content . "\n" . $close . "\n\n";
+        // Behind an HTML tag the language would be part of the code.
+        $info = $open === '' || $open[0] === '<' ? '' : $language;
+
+        return $open . $info . "\n" . $content . "\n" . $close . "\n\n";
     }
 
     private function longestRun(string $text, string $char): int
@@ -736,16 +738,20 @@ final class ChatRenderer implements OutputWriter
     }
 
     /**
-     * A sublist of a tight list stands directly below the text of its item.
+     * A sublist of a tight list stands without blank lines in its item.
      */
     private function itemContent(Node $list, Node $item): string
     {
         $out = '';
+        $tight = ($list->f['spacing'] ?? '') === 'tight';
+        $afterList = false;
         foreach ($item->children ?? [] as $child) {
-            if ($child->type === 'list' && ($list->f['spacing'] ?? '') === 'tight') {
-                $out = rtrim($out, "\n") . ($out === '' ? '' : "\n");
+            $isList = $child->type === 'list';
+            if ($tight && ($isList || $afterList) && $out !== '') {
+                $out = rtrim($out, "\n") . "\n";
             }
             $out .= $this->renderNode($child);
+            $afterList = $isList;
         }
 
         return $out;
@@ -830,7 +836,7 @@ final class ChatRenderer implements OutputWriter
             $lines[] = trim($this->renderNode($child), "\n");
         }
 
-        return implode("\n", $lines) . "\n\n";
+        return $this->verbatimLines($lines) . "\n\n";
     }
 
     private function link(Node $node): string

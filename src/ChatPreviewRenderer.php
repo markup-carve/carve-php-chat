@@ -256,13 +256,26 @@ final class ChatPreviewRenderer
         }
         $this->depth++;
         try {
-            $caption = $node->f['caption'] ?? null;
-            $expanded = $node->type === 'include' && $node->children !== null;
-
-            return $this->nodeInner($node) . ($caption instanceof Node && !$expanded ? $this->node($caption) : '');
+            return $this->nodeInner($node) . $this->caption($node);
         } finally {
             $this->depth--;
         }
+    }
+
+    private function caption(Node $node): string
+    {
+        $caption = $node->f['caption'] ?? null;
+        $expanded = $node->type === 'include' && $node->children !== null;
+        if (!$caption instanceof Node || $expanded || $this->isDropped($node) || $this->isDropped($caption)) {
+            return '';
+        }
+
+        return $this->node($caption);
+    }
+
+    private function isDropped(Node $node): bool
+    {
+        return !$this->flavor->supports($node->type) && $this->flavor->fallbackEnum($node->type) === Fallback::Drop;
     }
 
     private function nodeInner(Node $node): string
@@ -389,7 +402,7 @@ final class ChatPreviewRenderer
     {
         $out = $this->taskBox($item);
         foreach ($item->children ?? [] as $child) {
-            $out .= $child->type === 'paragraph' ? $this->children($child) : $this->node($child);
+            $out .= $child->type === 'paragraph' ? $this->children($child) . $this->caption($child) : $this->node($child);
         }
 
         return $out;
