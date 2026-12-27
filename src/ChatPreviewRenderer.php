@@ -256,7 +256,10 @@ final class ChatPreviewRenderer
         }
         $this->depth++;
         try {
-            return $this->nodeInner($node);
+            $caption = $node->f['caption'] ?? null;
+            $expanded = $node->type === 'include' && $node->children !== null;
+
+            return $this->nodeInner($node) . ($caption instanceof Node && !$expanded ? $this->node($caption) : '');
         } finally {
             $this->depth--;
         }
@@ -281,12 +284,14 @@ final class ChatPreviewRenderer
             'xref' => $this->escape($this->xrefLabels->text($node)),
             'snippet_definition' => '',
             'snippet_use' => $this->snippetUse($node),
-            'paragraph' => '<p>' . $this->children($node) . '</p>',
+            'paragraph', 'definition_term' => '<p>' . $this->children($node) . '</p>',
+            'line_block' => '<p>' . implode('<br>', array_map($this->children(...), $node->children ?? [])) . '</p>',
+            'caption_number' => (string)($node->f['n'] ?? '#'),
             'heading' => $this->heading($node),
             'block_quote' => $this->quote($node),
             'list' => $this->list($node),
             'list_item' => '<li>' . $this->itemContent($node) . '</li>',
-            'code_block' => '<pre><code>' . $this->escape(rtrim((string)($node->f['value'] ?? ''), "\n")) . '</code></pre>',
+            'code_block' => '<pre><code>' . $this->escape((string)preg_replace('/\n\z/', '', (string)($node->f['value'] ?? ''))) . '</code></pre>',
             'inline_extension' => $this->inlineExtension($node),
             'code' => $this->flavor->supports('code') ? '<code>' . $this->escape((string)($node->f['value'] ?? '')) . '</code>' : $this->escape((string)($node->f['value'] ?? '')),
             'table' => $this->table($node),

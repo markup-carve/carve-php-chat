@@ -317,7 +317,7 @@ final class ChatRendererTest extends TestCase
         $document = Carve::parse("- [x] done\n- [-] dropped\n\n3. [X] done\n4. [ ] open\n   - [x] nested\n");
         $result = (new ChatRenderer((new FlavorRegistry())->get('whatsapp')))->renderResult($document);
 
-        self::assertSame("- \u{2611} done\n- \u{2610} dropped\n\n3. \u{2611} done\n4. \u{2610} open\n   \n     - \u{2611} nested\n", $result->text);
+        self::assertSame("- \u{2611} done\n- \u{2610} dropped\n\n3. \u{2611} done\n4. \u{2610} open\n   - \u{2611} nested\n", $result->text);
         self::assertSame([], $result->losses);
     }
 
