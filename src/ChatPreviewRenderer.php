@@ -431,7 +431,7 @@ final class ChatPreviewRenderer
         }
         $content = $this->children($node);
 
-        return ($node->f['name'] ?? '') === 'spoiler' && $this->flavor->supports(self::SPOILER_KEY)
+        return ($node->f['name'] ?? '') === 'spoiler' && $this->flavor->supports($key)
             ? '<span class="spoiler">' . $content . '</span>' : $content;
     }
 
@@ -508,7 +508,14 @@ final class ChatPreviewRenderer
 
     private function link(Node $node): string
     {
+        $native = $this->flavor->supports('link');
+        if (!$native && $this->flavor->fallbackEnum('link') === Fallback::Drop) {
+            return '';
+        }
         $inner = $this->children($node);
+        if (!$native && $this->flavor->linkStyle() !== LinkStyle::None) {
+            return $inner;
+        }
         $url = (string)($node->f['href'] ?? '');
         $safe = $this->sanitizeUrl($url);
         $inlined = $this->flavor->linkStyle() === LinkStyle::None;

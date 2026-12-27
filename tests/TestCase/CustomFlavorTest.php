@@ -89,6 +89,7 @@ final class CustomFlavorTest extends TestCase
 
         self::assertSame("a\n", (new ChatRenderer($child))->render($document));
         self::assertSame("a\n", (new ChatRenderer($grandchild))->render($document));
+        self::assertSame('<p>a </p>', (new ChatPreviewRenderer($child))->render($document));
         self::assertTrue($registry->get('discord-bot')->supports('link'));
     }
 
@@ -104,5 +105,29 @@ final class CustomFlavorTest extends TestCase
         ));
 
         self::assertSame("B(Hi)\n", (new ChatRenderer($registry->get('discord-bot')))->render($document));
+    }
+
+    public function testAppendixLeavesExtensionsInPlace(): void
+    {
+        $flavor = ChatFlavor::fromArray(
+            ['id' => 'notes', 'nodes' => ['inline_extension' => ['support' => 'none', 'fallback' => 'appendix']]],
+            (new FlavorRegistry())->get('slack'),
+        );
+
+        $document = Carve::parse("a :spoiler[first] :spoiler[second] b[^x]\n\n[^x]: note");
+
+        self::assertSame("a first second b[1]\n\n[1] note\n", (new ChatRenderer($flavor))->render($document));
+    }
+
+    public function testPlainExtensionEntryAppliesToTheSpoilerPreview(): void
+    {
+        $flavor = ChatFlavor::fromArray(
+            ['id' => 'bars', 'nodes' => ['inline_extension' => ['support' => 'native', 'open' => '||', 'close' => '||']]],
+            (new FlavorRegistry())->get('slack'),
+        );
+        $document = Carve::parse(':spoiler[x]');
+
+        self::assertSame("||x||\n", (new ChatRenderer($flavor))->render($document));
+        self::assertSame('<p><span class="spoiler">x</span></p>', (new ChatPreviewRenderer($flavor))->render($document));
     }
 }
