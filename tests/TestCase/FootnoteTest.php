@@ -34,6 +34,7 @@ final class FootnoteTest extends TestCase
             'missing beside a defined one' => ["A[^x] B[^y].\n\n[^y]: two", "A[^x] B[1].\n\n[1] two\n"],
             'table cell' => ["| a[^x] | b ^[two] |\n\n[^x]: one", "```\na[1]  b [2]\n```\n\n[1] one\n[2] two\n"],
             'title before body' => ["::: details \"T[^a]\"\nB[^b]\n:::\n\n[^b]: two\n\n[^a]: one", "T[1]:\nB[2]\n\n[1] one\n[2] two\n"],
+            'caption of a code block' => ["```\nx\n```\n^ Cap[^x]\n\nA[^y]\n\n[^y]: two\n\n[^x]: one", "```\nx\n```\n\nCap[1]\n\nA[2]\n\n[1] one\n[2] two\n"],
             'snippet copy' => ['{$s}: S[^y]' . "\n\n" . 'A[^x] {{ $s }}.' . "\n\n[^x]: one\n\n[^y]: two", "A[1] S[2].\n\n[1] one\n[2] two\n"],
             'snippet that uses itself in a note' => ['{$s}: S^[in {{ $s }}]' . "\n\n" . 'A {{ $s }}', "A S[1]\n\n" . '[1] in {{ $s }}' . "\n"],
         ];

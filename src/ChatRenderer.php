@@ -27,6 +27,13 @@ final class ChatRenderer implements OutputWriter
     public const MAX_RENDER_DEPTH = 512;
 
     /**
+     * Stands on a blank line of code or of a line block until the blank lines between blocks are normalized. Document text cannot hold it.
+     *
+     * @var string
+     */
+    private const BLANK_LINE = "\x05";
+
+    /**
      * @var array<\MarkupCarve\Chat\Loss>
      */
     private array $losses = [];
@@ -65,8 +72,6 @@ final class ChatRenderer implements OutputWriter
     private int $markerId = 0;
 
     private int $depth = 0;
-
-    private int $listDepth = 0;
 
     private bool $rangeMode = false;
 
@@ -179,7 +184,7 @@ final class ChatRenderer implements OutputWriter
         $this->xrefCache[$typedDocument] = $this->xrefLabels;
         $this->losses = $this->appendix = $this->footnoteNumbers = $this->footnotes = [];
         $this->styleNames = $this->styleData = [];
-        $this->markerId = $this->depth = $this->listDepth = 0;
+        $this->markerId = $this->depth = 0;
         $this->rangeMode = $this->flavor->output() === OutputMode::Ranges;
         $this->positions = [];
         $this->includeSites = [];
@@ -204,7 +209,7 @@ final class ChatRenderer implements OutputWriter
             $text = rtrim($text) . "\n\n" . implode("\n", $lines);
         }
         $text = preg_replace('/\n{3,}/', "\n\n", $text) ?? $text;
-        $text = trim($text) . "\n";
+        $text = str_replace(self::BLANK_LINE, '', trim($text)) . "\n";
         $ranges = [];
         if ($this->rangeMode) {
             [$text, $ranges] = $this->extractRanges($text);
@@ -224,15 +229,37 @@ final class ChatRenderer implements OutputWriter
         }
         $this->depth++;
         try {
-            return $this->renderNodeInner($node);
+            return $this->renderNodeInner($node) . $this->caption($node);
         } finally {
             $this->depth--;
         }
     }
 
+    /**
+     * C2-B-147: the caption of a block, which stands in a field of its host.
+     */
+    private function caption(Node $node): string
+    {
+        $caption = $node->f['caption'] ?? null;
+        if (!$caption instanceof Node) {
+            return '';
+        }
+        // C2-N-074: an expansion gives the caption of the include to the block it becomes.
+        $expanded = $node->type === 'include' && $node->children !== null;
+        $dropped = !$this->flavor->supports($node->type) && $this->flavor->fallbackEnum($node->type) === Fallback::Drop;
+
+        return $expanded || $dropped ? '' : $this->renderNode($caption);
+    }
+
     private function renderNodeInner(Node $node): string
     {
         $type = $node->type;
+        $directive = LeafText::unexpandedInclude($node);
+        if ($directive !== null) {
+            $this->recordLoss($node, Fallback::Carve, 'The include was not expanded.');
+
+            return $this->escapeText($directive) . "\n\n";
+        }
         if ($type === 'document') {
             return $this->children($node);
         }
@@ -294,7 +321,8 @@ final class ChatRenderer implements OutputWriter
             'text', 'escaped_text', 'smart_punctuation', 'critic_comment', 'literal_inline' => $this->escapeText($value),
             'code', 'math' => $this->code($node),
             'image' => $this->image($node),
-            'mention', 'tag' => $this->mention($node),
+            'mention' => $this->mention($node),
+            'tag' => $this->escapeText((string)LeafText::of($node)),
             'link' => $this->link($node),
             'non_breaking_space' => "\u{00A0}",
             'hard_break', 'soft_break' => "\n",
@@ -303,10 +331,10 @@ final class ChatRenderer implements OutputWriter
             'symbol' => ':' . $this->escapeText((string)($node->f['name'] ?? '')) . ':',
             'footnote_ref' => $this->escapeText($this->footnoteRef($node)),
             'heading_ref' => '</#' . $this->escapeText((string)($node->f['target'] ?? '')) . '>',
-            'caption_number' => (string)($node->f['number'] ?? '#'),
+            'caption_number' => (string)($node->f['n'] ?? '#'),
             'raw_inline', 'raw_text' => $this->flavor->escaper()->escape($this->stripControls($value)),
             'substitution' => $this->substitution($node),
-            default => $this->children($node),
+            default => $this->content($node),
         };
     }
 
@@ -332,10 +360,10 @@ final class ChatRenderer implements OutputWriter
         return $content;
     }
 
-    private function recordLoss(Node $node, Fallback $fallback): void
+    private function recordLoss(Node $node, Fallback $fallback, ?string $reason = null): void
     {
         $position = $this->positions[spl_object_id($node)] ?? [];
-        $this->losses[] = new Loss($node->type, $position['startLine'] ?? null, $fallback, sprintf('Node "%s" is not native in %s.', $node->type, $this->flavor->id()), $node->file, $this->includeSites[spl_object_id($node)] ?? null);
+        $this->losses[] = new Loss($node->type, $position['startLine'] ?? null, $fallback, $reason ?? sprintf('Node "%s" is not native in %s.', $node->type, $this->flavor->id()), $node->file, $this->includeSites[spl_object_id($node)] ?? null);
     }
 
     private function unwrap(Node $node): string
@@ -344,6 +372,9 @@ final class ChatRenderer implements OutputWriter
             'list' => $this->list($node),
             'div', 'admonition', 'directive' => $this->div($node),
             'link', 'image' => $this->inlineFallback($node),
+            'line_block' => $this->lineBlock($node),
+            'definition_list' => $this->children($node) . "\n",
+            'definition_term', 'definition_description' => trim($this->children($node)) . "\n",
             'mention' => $this->mention($node),
             'tag' => '#' . $this->escapeText((string)($node->f['name'] ?? '')),
             'comment', 'raw_block' => '',
@@ -353,7 +384,7 @@ final class ChatRenderer implements OutputWriter
             'block_extension' => $this->extension($node),
             'leaf_extension' => $this->children($node) . "\n\n",
             'xref' => $this->escapeText($this->xrefLabels->text($node)),
-            default => $this->children($node),
+            default => $this->content($node),
         };
     }
 
@@ -369,7 +400,7 @@ final class ChatRenderer implements OutputWriter
      *
      * @var array<string>
      */
-    private const WRITTEN_FIELDS = ['value', 'href', 'src', 'title', 'tooltip', 'alt'];
+    private const WRITTEN_FIELDS = ['value', 'href', 'src', 'title', 'tooltip', 'alt', 'text', 'key', 'raw'];
 
     /**
      * The nodes no include stands inside, as carve-php's snippet registry skips them.
@@ -503,7 +534,11 @@ final class ChatRenderer implements OutputWriter
             if (!$node instanceof Node) {
                 continue;
             }
-            [$innerCount, $innerBytes] = $this->measure($node->children ?? [], $scope);
+            $inner = $node->children ?? [];
+            foreach (['pairs', 'base', 'annotation'] as $slot) {
+                $inner = [...$inner, ...(is_array($node->f[$slot] ?? null) ? $node->f[$slot] : [])];
+            }
+            [$innerCount, $innerBytes] = $this->measure($inner, $scope);
             $count += 1 + $innerCount;
             $bytes += $innerBytes;
             $reference = $this->reference($node, $scope);
@@ -573,9 +608,23 @@ final class ChatRenderer implements OutputWriter
         return (string)(Normalizer::normalize($folded) ?: $folded);
     }
 
+    /**
+     * The content of a node, also where its fields hold it.
+     */
+    private function content(Node $node): string
+    {
+        return match ($node->type) {
+            // An address: a delimiter escape inside it would change it.
+            'autolink' => $this->flavor->escaper()->escapeVerbatim($this->stripControls((string)LeafText::of($node))),
+            'abbreviation', 'math' => $this->escapeText((string)LeafText::of($node)),
+            'ruby' => LeafText::ruby($node, $this->renderNodes(...)),
+            default => $this->children($node),
+        };
+    }
+
     private function inlineFallback(Node $node): string
     {
-        $content = trim($this->children($node));
+        $content = trim($this->content($node));
         if ($node->type === 'heading') {
             return $this->template($node, $content, str_repeat('#', min(3, (int)($node->f['level'] ?? 1)))) . "\n\n";
         }
@@ -585,7 +634,7 @@ final class ChatRenderer implements OutputWriter
 
     private function carve(Node $node): string
     {
-        $content = $this->children($node);
+        $content = $this->content($node);
         $pair = self::CARVE_DELIMITERS[$node->type] ?? null;
 
         return $pair === null || $content === '' ? $content : $pair[0] . $content . $pair[1];
@@ -612,9 +661,19 @@ final class ChatRenderer implements OutputWriter
         return $this->template($node, $content, str_repeat('#', min(3, (int)($node->f['level'] ?? 1)))) . "\n\n";
     }
 
+    /**
+     * @param array<string> $lines
+     */
+    private function verbatimLines(array $lines): string
+    {
+        return implode("\n", array_map(static fn (string $line): string => $line === '' ? self::BLANK_LINE : $line, $lines));
+    }
+
     private function codeBlock(Node $node): string
     {
-        $content = $this->flavor->escaper()->escapeVerbatim($this->stripControls(rtrim($this->value($node), "\n")));
+        // C2-B-222: the value ends with the line feed that the closing fence stands behind.
+        $value = $this->stripControls((string)preg_replace('/\n\z/', '', $this->value($node)));
+        $content = $value === '' ? '' : $this->verbatimLines(explode("\n", $this->flavor->escaper()->escapeVerbatim($value)));
         if ($this->rangeMode) {
             $data = [];
             if (is_string($node->f['syntax'] ?? null)) {
@@ -655,7 +714,10 @@ final class ChatRenderer implements OutputWriter
             $open = $close = str_repeat('`', max(strlen($open), $this->longestRun($content, '`') + 1));
         }
 
-        return $open . ($open === '' ? '' : $language) . "\n" . $content . "\n" . $close . "\n\n";
+        // Behind an HTML tag the language would be part of the code.
+        $info = $open === '' || $open[0] === '<' ? '' : $language;
+
+        return $open . $info . "\n" . $content . "\n" . $close . "\n\n";
     }
 
     private function longestRun(string $text, string $char): int
@@ -685,7 +747,6 @@ final class ChatRenderer implements OutputWriter
 
     private function list(Node $node): string
     {
-        $this->listDepth++;
         $config = $this->flavor->emission('list') ?? [];
         $ordered = ($node->f['marker']['kind'] ?? '') !== 'bullet';
         $number = (int)($node->f['marker']['start'] ?? 1);
@@ -695,17 +756,36 @@ final class ChatRenderer implements OutputWriter
                 continue;
             }
             $prefix = $ordered ? str_replace('{number}', (string)$number++, (string)($config['ordered'] ?? '{number}. ')) : (string)($config['bullet'] ?? '- ');
-            $content = $this->taskBox($item) . trim($this->children($item));
+            $content = $this->taskBox($item) . trim($this->itemContent($node, $item));
             $lines = explode("\n", $content);
             $first = array_shift($lines);
-            $out .= str_repeat('  ', $this->listDepth - 1) . $prefix . $first . "\n";
+            $out .= $prefix . $first . "\n";
             foreach ($lines as $line) {
-                $out .= str_repeat('  ', $this->listDepth - 1) . str_repeat(' ', strlen($prefix)) . $line . "\n";
+                $out .= ($line === '' || $line === self::BLANK_LINE ? '' : str_repeat(' ', mb_strwidth($prefix))) . $line . "\n";
             }
         }
-        $this->listDepth--;
 
-        return $out . ($this->listDepth === 0 ? "\n" : '');
+        return $out . "\n";
+    }
+
+    /**
+     * A sublist of a tight list stands without blank lines in its item.
+     */
+    private function itemContent(Node $list, Node $item): string
+    {
+        $out = '';
+        $tight = ($list->f['spacing'] ?? '') === 'tight';
+        $afterList = false;
+        foreach ($item->children ?? [] as $child) {
+            $isList = $child->type === 'list';
+            if ($tight && ($isList || $afterList) && $out !== '') {
+                $out = rtrim($out, "\n") . "\n";
+            }
+            $out .= $this->renderNode($child);
+            $afterList = $isList;
+        }
+
+        return $out;
     }
 
     /**
@@ -786,10 +866,10 @@ final class ChatRenderer implements OutputWriter
     {
         $lines = [];
         foreach ($node->children ?? [] as $child) {
-            $lines[] = trim($this->renderNode($child));
+            $lines[] = trim($this->renderNode($child), "\n");
         }
 
-        return implode("\n", $lines) . "\n\n";
+        return $this->verbatimLines($lines) . "\n\n";
     }
 
     private function link(Node $node): string
@@ -897,19 +977,19 @@ final class ChatRenderer implements OutputWriter
         $widths = [];
         foreach ($rows as $row) {
             foreach ($row as $i => $cell) {
-                $widths[$i] = max($widths[$i] ?? 0, strlen($cell));
+                $widths[$i] = max($widths[$i] ?? 0, mb_strwidth($cell));
             }
         }
         $lines = [];
         foreach ($rows as $row) {
             $cells = [];
             foreach ($row as $i => $cell) {
-                $cells[] = str_pad($cell, $widths[$i] ?? 0);
+                $cells[] = $cell . str_repeat(' ', ($widths[$i] ?? 0) - mb_strwidth($cell));
             }
             $lines[] = rtrim(implode('  ', $cells));
         }
 
-        return $this->fence($this->flavor->escaper()->escapeVerbatim(implode("\n", $lines)));
+        return $this->fence($this->flavor->escaper()->escapeVerbatim($this->verbatimLines($lines)));
     }
 
     private function plain(Node $node): string
@@ -948,8 +1028,18 @@ final class ChatRenderer implements OutputWriter
         if ($node->type === 'xref') {
             return $this->xrefLabels->text($node);
         }
-        if (in_array($node->type, ['cell_wrap', 'soft_break'], true)) {
+        if (in_array($node->type, ['cell_wrap', 'soft_break', 'hard_break'], true)) {
             return ' ';
+        }
+        if ($this->indexing && in_array($node->type, ['symbol', 'citation_group'], true)) {
+            return '';
+        }
+        if ($node->type === 'ruby') {
+            return LeafText::ruby($node, $this->plainNodes(...));
+        }
+        $leaf = LeafText::of($node);
+        if ($leaf !== null) {
+            return $leaf;
         }
         $out = '';
         foreach ($node->children ?? [] as $child) {
@@ -1023,6 +1113,9 @@ final class ChatRenderer implements OutputWriter
         }
         foreach ($node->children ?? [] as $index => $child) {
             $this->indexPositions($child, $encoded['children'][$index] ?? null, $sourceFile, $sites);
+        }
+        if (($node->f['caption'] ?? null) instanceof Node) {
+            $this->indexPositions($node->f['caption'], $encoded['caption'] ?? null, $sourceFile, $sites);
         }
     }
 

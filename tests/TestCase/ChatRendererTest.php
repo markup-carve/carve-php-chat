@@ -117,12 +117,10 @@ final class ChatRendererTest extends TestCase
         $first = Carve::parse("{#h}\n= One\n\nSee </#h>.\n");
         $second = Carve::parse("{#h}\n= Two\n\nSee </#h>.\n");
 
-        self::assertStringContainsString('See One.', $writer->render($first));
-        self::assertStringContainsString('See One.', $writer->render($first));
-        self::assertStringContainsString('See Two.', $writer->render($second));
-        self::assertStringContainsString('See One.', $preview->render($first));
-        self::assertStringContainsString('See One.', $preview->render($first));
-        self::assertStringContainsString('See Two.', $preview->render($second));
+        foreach ([[$first, 'See One.'], [$first, 'See One.'], [$second, 'See Two.']] as [$document, $expected]) {
+            self::assertStringContainsString($expected, $writer->render($document));
+            self::assertStringContainsString($expected, $preview->render($document));
+        }
     }
 
     public function testTypedCrossReferenceInSnippetResolvesAtUse(): void
@@ -319,7 +317,7 @@ final class ChatRendererTest extends TestCase
         $document = Carve::parse("- [x] done\n- [-] dropped\n\n3. [X] done\n4. [ ] open\n   - [x] nested\n");
         $result = (new ChatRenderer((new FlavorRegistry())->get('whatsapp')))->renderResult($document);
 
-        self::assertSame("- \u{2611} done\n- \u{2610} dropped\n\n3. \u{2611} done\n4. \u{2610} open\n   \n     - \u{2611} nested\n", $result->text);
+        self::assertSame("- \u{2611} done\n- \u{2610} dropped\n\n3. \u{2611} done\n4. \u{2610} open\n   - \u{2611} nested\n", $result->text);
         self::assertSame([], $result->losses);
     }
 

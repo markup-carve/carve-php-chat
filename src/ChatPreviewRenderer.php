@@ -256,10 +256,26 @@ final class ChatPreviewRenderer
         }
         $this->depth++;
         try {
-            return $this->nodeInner($node);
+            return $this->nodeInner($node) . $this->caption($node);
         } finally {
             $this->depth--;
         }
+    }
+
+    private function caption(Node $node): string
+    {
+        $caption = $node->f['caption'] ?? null;
+        $expanded = $node->type === 'include' && $node->children !== null;
+        if (!$caption instanceof Node || $expanded || $this->isDropped($node) || $this->isDropped($caption)) {
+            return '';
+        }
+
+        return $this->node($caption);
+    }
+
+    private function isDropped(Node $node): bool
+    {
+        return !$this->flavor->supports($node->type) && $this->flavor->fallbackEnum($node->type) === Fallback::Drop;
     }
 
     private function nodeInner(Node $node): string
@@ -281,12 +297,14 @@ final class ChatPreviewRenderer
             'xref' => $this->escape($this->xrefLabels->text($node)),
             'snippet_definition' => '',
             'snippet_use' => $this->snippetUse($node),
-            'paragraph' => '<p>' . $this->children($node) . '</p>',
+            'paragraph', 'definition_term' => '<p>' . $this->children($node) . '</p>',
+            'line_block' => '<p>' . implode('<br>', array_map($this->children(...), $node->children ?? [])) . '</p>',
+            'caption_number' => (string)($node->f['n'] ?? '#'),
             'heading' => $this->heading($node),
             'block_quote' => $this->quote($node),
             'list' => $this->list($node),
             'list_item' => '<li>' . $this->itemContent($node) . '</li>',
-            'code_block' => '<pre><code>' . $this->escape(rtrim((string)($node->f['value'] ?? ''), "\n")) . '</code></pre>',
+            'code_block' => '<pre><code>' . $this->escape((string)preg_replace('/\n\z/', '', (string)($node->f['value'] ?? ''))) . '</code></pre>',
             'inline_extension' => $this->inlineExtension($node),
             'code' => $this->flavor->supports('code') ? '<code>' . $this->escape((string)($node->f['value'] ?? '')) . '</code>' : $this->escape((string)($node->f['value'] ?? '')),
             'table' => $this->table($node),
@@ -295,8 +313,39 @@ final class ChatPreviewRenderer
             'soft_break', 'hard_break' => '<br>',
             'cell_wrap' => ' ',
             'raw_inline', 'raw_text' => $this->escape((string)($node->f['value'] ?? '')),
-            default => $this->children($node),
+            'include' => $this->includeNode($node),
+            'ruby' => LeafText::ruby($node, $this->nodes(...)),
+            default => $this->leaf($node),
         };
+    }
+
+    private function includeNode(Node $node): string
+    {
+        $directive = LeafText::unexpandedInclude($node);
+
+        return $directive === null ? $this->children($node) : '<p>' . $this->escape($directive) . '</p>';
+    }
+
+    /**
+     * @param array<mixed> $nodes
+     */
+    private function nodes(array $nodes): string
+    {
+        $out = '';
+        foreach ($nodes as $node) {
+            if ($node instanceof Node) {
+                $out .= $this->node($node);
+            }
+        }
+
+        return $out;
+    }
+
+    private function leaf(Node $node): string
+    {
+        $text = LeafText::of($node);
+
+        return $text === null ? $this->children($node) : $this->escape($text);
     }
 
     private function snippetUse(Node $node): string
@@ -353,7 +402,7 @@ final class ChatPreviewRenderer
     {
         $out = $this->taskBox($item);
         foreach ($item->children ?? [] as $child) {
-            $out .= $child->type === 'paragraph' ? $this->children($child) : $this->node($child);
+            $out .= $child->type === 'paragraph' ? $this->children($child) . $this->caption($child) : $this->node($child);
         }
 
         return $out;
@@ -392,14 +441,14 @@ final class ChatPreviewRenderer
         $widths = [];
         foreach ($rows as $row) {
             foreach ($row as $i => $cell) {
-                $widths[$i] = max($widths[$i] ?? 0, strlen($cell));
+                $widths[$i] = max($widths[$i] ?? 0, mb_strwidth($cell));
             }
         }
         $lines = [];
         foreach ($rows as $row) {
             $cells = [];
             foreach ($row as $i => $cell) {
-                $cells[] = str_pad($cell, $widths[$i] ?? 0);
+                $cells[] = $cell . str_repeat(' ', ($widths[$i] ?? 0) - mb_strwidth($cell));
             }
             $lines[] = rtrim(implode('  ', $cells));
         }
@@ -421,12 +470,30 @@ final class ChatPreviewRenderer
         if ($node->type === 'snippet_use') {
             return '{{ $' . (string)($node->f['name'] ?? '') . ' }}';
         }
-        if ($node->type === 'cell_wrap') {
+        if (in_array($node->type, ['cell_wrap', 'soft_break', 'hard_break'], true)) {
             return ' ';
         }
+        if ($node->type === 'ruby') {
+            return LeafText::ruby($node, $this->plainNodes(...));
+        }
+        $leaf = LeafText::of($node);
+        if ($leaf !== null) {
+            return $leaf;
+        }
+
+        return $this->plainNodes($node->children ?? []);
+    }
+
+    /**
+     * @param array<mixed> $nodes
+     */
+    private function plainNodes(array $nodes): string
+    {
         $out = '';
-        foreach ($node->children ?? [] as $child) {
-            $out .= $this->plain($child);
+        foreach ($nodes as $node) {
+            if ($node instanceof Node) {
+                $out .= $this->plain($node);
+            }
         }
 
         return $out;
