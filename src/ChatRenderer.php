@@ -732,7 +732,6 @@ final class ChatRenderer implements OutputWriter
 
     private function div(Node $node): string
     {
-        $body = $this->children($node);
         $title = $node->f['title'] ?? null;
         $label = is_array($title) ? $this->plainNodes($title) : (string)($node->f['label'] ?? $node->f['kind'] ?? '');
         $attrs = $node->f['attrs'] ?? null;
@@ -743,7 +742,10 @@ final class ChatRenderer implements OutputWriter
             $label = (string)($attrs['title'] ?? $attrs['label'] ?? '');
         }
 
-        return $label === '' ? $body : $this->escapeText(ucfirst($label)) . ":\n" . $body;
+        // The title stands above the body, so its notes are numbered first.
+        $heading = $label === '' ? '' : $this->escapeText(ucfirst($label)) . ":\n";
+
+        return $heading . $this->children($node);
     }
 
     private function extension(Node $node): string
@@ -919,11 +921,14 @@ final class ChatRenderer implements OutputWriter
             return $this->expandSnippet($node, fn (Node $definition): string => $this->plainNodes($definition->children ?? []))
                 ?? $this->snippetLiteral($node);
         }
-        if ($node->type === 'footnote_ref') {
-            return $this->indexing ? '' : $this->footnoteRef($node);
+        if (in_array($node->type, ['footnote_ref', 'inline_footnote'], true)) {
+            $dropped = !$this->flavor->supports($node->type) && $this->flavor->fallbackEnum($node->type) === Fallback::Drop;
+            if ($this->indexing || $dropped) {
+                return '';
+            }
         }
-        if ($node->type === 'inline_footnote' && $this->indexing) {
-            return '';
+        if ($node->type === 'footnote_ref') {
+            return $this->footnoteRef($node);
         }
         if ($node->type === 'inline_footnote' && $this->goesToAppendix($node)) {
             $this->recordLoss($node, Fallback::Appendix);
