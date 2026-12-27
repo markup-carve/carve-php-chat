@@ -130,4 +130,29 @@ final class CustomFlavorTest extends TestCase
         self::assertSame("||x||\n", (new ChatRenderer($flavor))->render($document));
         self::assertSame('<p><span class="spoiler">x</span></p>', (new ChatPreviewRenderer($flavor))->render($document));
     }
+
+    public function testUnsupportedLinkFollowsItsFallbackInMessageAndPreview(): void
+    {
+        $document = Carve::parse('[first](https://a.org) [second](https://b.org)');
+        $anchor = static fn (string $url): string => '<a href="' . $url . '" rel="nofollow noopener" target="_blank">' . $url . '</a>';
+        $cases = [
+            'unwrap' => ['{content}', "first second\n", '<p>first second</p>'],
+            'appendix' => ['{content}', "first second\n", '<p>first second</p>'],
+            'inline' => [
+                '{content} ({url})',
+                "first (https://a.org) second (https://b.org)\n",
+                '<p>first (' . $anchor('https://a.org') . ') second (' . $anchor('https://b.org') . ')</p>',
+            ],
+        ];
+
+        foreach ($cases as $fallback => [$template, $message, $preview]) {
+            $flavor = ChatFlavor::fromArray(
+                ['id' => $fallback, 'nodes' => ['link' => ['support' => 'none', 'fallback' => $fallback, 'template' => $template]]],
+                (new FlavorRegistry())->get('slack'),
+            );
+
+            self::assertSame($message, (new ChatRenderer($flavor))->render($document), $fallback);
+            self::assertSame($preview, (new ChatPreviewRenderer($flavor))->render($document), $fallback);
+        }
+    }
 }

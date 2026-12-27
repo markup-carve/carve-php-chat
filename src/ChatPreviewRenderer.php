@@ -513,12 +513,13 @@ final class ChatPreviewRenderer
             return '';
         }
         $inner = $this->children($node);
-        if (!$native && $this->flavor->linkStyle() !== LinkStyle::None) {
+        $template = (string)(($this->flavor->emission('link') ?? [])['template'] ?? '');
+        if (!$native && $this->flavor->linkStyle() !== LinkStyle::None && !str_contains($template, '{url}')) {
             return $inner;
         }
         $url = (string)($node->f['href'] ?? '');
         $safe = $this->sanitizeUrl($url);
-        $inlined = $this->flavor->linkStyle() === LinkStyle::None;
+        $inlined = !$native || $this->flavor->linkStyle() === LinkStyle::None;
         if ($safe === '') {
             return $inner;
         }

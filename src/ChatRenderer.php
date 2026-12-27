@@ -363,8 +363,8 @@ final class ChatRenderer implements OutputWriter
             $type === 'footnote_ref' && $fallback === Fallback::Inline => $this->template($node, $this->escapeText($this->footnoteRef($node))),
             $type === 'footnote_ref' => $this->escapeText($this->footnoteRef($node)),
             $fallback === Fallback::CodeBlock => $type === 'table' ? $this->table($node) : $this->fence(trim($this->children($node))),
-            // An extension gets no marker, so its content stays in place.
-            $fallback === Fallback::Appendix => $node->type === 'inline_extension' ? $this->children($node) : $this->appendix($node),
+            // An extension or a link gets no marker, so its content stays in place.
+            $fallback === Fallback::Appendix => in_array($node->type, ['inline_extension', 'link'], true) ? $this->children($node) : $this->appendix($node),
             $fallback === Fallback::Carve => $this->carve($node),
             $fallback === Fallback::Inline => $this->inlineFallback($node),
             $fallback === Fallback::Unwrap => $this->unwrap($node),
