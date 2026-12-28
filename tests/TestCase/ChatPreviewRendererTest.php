@@ -18,6 +18,7 @@ use MarkupCarve\Chat\ChatRenderer;
 use MarkupCarve\Chat\FlavorRegistry;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use WeakReference;
 
 final class ChatPreviewRendererTest extends TestCase
 {
@@ -76,7 +77,9 @@ final class ChatPreviewRendererTest extends TestCase
             'footnote that starts with a quote' => ["Note[^x].\n\n[^x]: > a", '<p>Note[1].</p><p>[1]</p><blockquote><p>a</p></blockquote>'],
             'definitions out of order' => ["A[^x] B[^y] C[^x].\n\n[^y]: two\n\n[^x]: one", '<p>A[1] B[2] C[1].</p><p>[1] one</p><p>[2] two</p>'],
             'inline note' => ['A ^[*one*]', '<p>A [1]</p><p>[1] <strong>one</strong></p>'],
+            'comment in an inline note' => ["A ^[one\n%% hidden\ntwo] end", '<p>A [1] end</p><p>[1] one<br>two</p>'],
             'note inside a note' => ["A[^x].\n\n[^x]: one[^y]\n\n[^y]: two", '<p>A[1].</p><p>[1] one[2]</p><p>[2] two</p>'],
+            'captioned image in a note' => ["A[^x]\n\n[^x]: ![alt](https://a.org)\n    ^ Cap", '<p>A[1]</p><p>[1] alt (https://a.org)</p><p>Cap</p>'],
             'unused definition' => ["a\n\n[^unused]: Secret", '<p>a</p>'],
             'missing definition' => ['Note[^<].', '<p>Note[^&lt;].</p>'],
             'table cell' => ["| a[^x] | b ^[two] |\n\n[^x]: one", '<pre><code>a[1]  b [2]</code></pre><p>[1] one</p><p>[2] two</p>'],
@@ -139,6 +142,11 @@ final class ChatPreviewRendererTest extends TestCase
             'native definition' => [['footnote' => ['support' => 'native']], $note, '<p>A[x] [1]</p><p>[x]: one</p><p>[1] in</p>'],
             'inline note in place' => [['inline_footnote' => ['support' => 'native']], $note, '<p>A[1] in</p><p>[1] one</p>'],
             'no label under another fallback' => [['admonition' => ['support' => 'none', 'fallback' => 'carve']], "::: tip\nx\n:::", '<p>x</p>'],
+            'dropped block with a note' => [['admonition' => $drop], "::: tip\nfoo[^a]\n:::\n\nbar[^b]\n\n[^a]: one\n\n[^b]: two", '<p>bar[1]</p><p>[1] two</p>'],
+            'mark in the appendix' => [['strong' => ['support' => 'none', 'fallback' => 'appendix']], "*A* B[^x].\n\n[^x]: note", '<p> B[2].</p><p>[1] A</p><p>[2] note</p>'],
+            'items of a list' => [['list' => ['support' => 'native'], 'list_item' => $drop], "1. one\n2. two", '<ol><li>one</li><li>two</li></ol>'],
+            'deletion with an insertion' => [['delete' => $drop, 'insert' => $drop], 'x {-old-}{+new+} y {-gone-}', '<p>x oldnew y </p>'],
+            'block in the appendix' => [['block_quote' => ['support' => 'none', 'fallback' => 'appendix']], "> - a\n\nB", '<p>B</p><p>[1]</p><div>- a</div>'],
             'label in a quote without markup' => [['block_quote' => ['support' => 'none', 'fallback' => 'unwrap']], "> a\n>\n> ::: tip\n> x\n> :::", '<div>&gt; a</div><div>&gt; <p>Tip:</p><p>x</p></div>'],
         ];
     }
@@ -154,6 +162,21 @@ final class ChatPreviewRendererTest extends TestCase
         $flavor = ChatFlavor::fromArray(['id' => 'custom', 'nodes' => $nodes], (new FlavorRegistry())->get('slack'));
 
         self::assertSame($expected, (new ChatPreviewRenderer($flavor))->render(Carve::parse($source)));
+    }
+
+    public function testPreviewReleasesTheTree(): void
+    {
+        $renderer = new ChatPreviewRenderer((new FlavorRegistry())->get('slack'));
+        $text = new Node('text');
+        $text->f['value'] = 'hi';
+        $paragraph = new Node('paragraph', [$text]);
+        $tree = WeakReference::create($paragraph);
+
+        self::assertSame('hi', $renderer->render($paragraph));
+        unset($paragraph);
+        gc_collect_cycles();
+
+        self::assertNull($tree->get());
     }
 
     public function testInternalAdmonitionFragmentKeepsItsLabel(): void

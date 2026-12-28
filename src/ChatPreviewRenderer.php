@@ -52,6 +52,18 @@ final class ChatPreviewRenderer
      */
     private const LABELED = ['div', 'admonition', 'directive', 'block_extension'];
 
+    /**
+     * The nodes that the message does not send to the drop or the appendix fallback, or that handle both themselves.
+     *
+     * @var array<string>
+     */
+    private const OWN_FALLBACK = ['include', 'snippet_definition', 'snippet_use', 'footnote', 'footnote_ref', 'inline_footnote', 'inline_extension', 'link', 'list_item'];
+
+    /**
+     * @var string
+     */
+    private const BLOCK_TAG = '~<(?:p|div|ul|ol|li|blockquote|pre|h[1-6])\b~';
+
     private int $depth = 0;
 
     private XrefLabels $xrefLabels;
@@ -126,13 +138,19 @@ final class ChatPreviewRenderer
         $this->includeScopes = [[0]];
         $this->unindexed = $root;
         $this->scope = [0];
-        $out = in_array($root->type, self::LABELED, true) ? $this->node($root) : $this->children($root);
-        foreach ($this->footnotes->notes() as $number => [$note, $scope]) {
-            $this->scope = $scope;
-            $out .= $this->note($note, '[' . $number . '] ');
-        }
+        try {
+            $out = in_array($root->type, self::LABELED, true) ? $this->node($root) : $this->children($root);
+            foreach ($this->footnotes->notes() as $number => [$note, $scope]) {
+                $this->scope = $scope;
+                $out .= $this->note($note, '[' . $number . '] ');
+            }
 
-        return trim($out);
+            return trim($out);
+        } finally {
+            // Both hold nodes, which would keep the tree alive as long as this renderer.
+            $this->unindexed = null;
+            $this->footnotes = new Footnotes($this->flavor);
+        }
     }
 
     private function indexDefinitions(): void
@@ -153,17 +171,17 @@ final class ChatPreviewRenderer
 
     private function note(Node $note, string $marker): string
     {
-        if ($note->type !== 'footnote') {
-            return '<p>' . $marker . $this->children($note) . '</p>';
-        }
         $blocks = $note->children ?? [];
-        $first = ($blocks[0]->type ?? '') === 'paragraph' ? array_shift($blocks) : null;
-
-        if ($first === null) {
-            return '<p>' . $this->escape(rtrim($marker)) . '</p>' . $this->nodes($blocks);
+        $first = $blocks[0] ?? null;
+        if ($first !== null && $first->type === 'paragraph') {
+            return '<p>' . $this->escape($marker) . $this->paragraphContent($first) . '</p>' . $this->caption($first) . $this->nodes(array_slice($blocks, 1));
+        }
+        $content = $this->children($note);
+        if ($note->type === 'footnote' || preg_match(self::BLOCK_TAG, $content) === 1) {
+            return '<p>' . $this->escape(rtrim($marker)) . '</p>' . $content;
         }
 
-        return '<p>' . $this->escape($marker) . $this->bare($first) . '</p>' . $this->nodes($blocks);
+        return '<p>' . $this->escape($marker) . $content . '</p>';
     }
 
     /**
@@ -328,7 +346,10 @@ final class ChatPreviewRenderer
             if ($child->type === 'soft_break' && ($children[$index + 1]->type ?? '') === 'comment') {
                 continue;
             }
-            $out .= $this->node($child);
+            // The message writes such a pair by itself, without the fallbacks of the two.
+            $pair = ($child->type === 'delete' && ($children[$index + 1]->type ?? '') === 'insert')
+                || ($child->type === 'insert' && ($children[$index - 1]->type ?? '') === 'delete');
+            $out .= $pair && !$this->flavor->supports($child->type) ? $this->children($child) : $this->node($child);
         }
 
         return $out;
@@ -371,6 +392,16 @@ final class ChatPreviewRenderer
     private function nodeInner(Node $node): string
     {
         $type = $node->type;
+        if (!in_array($type, self::OWN_FALLBACK, true)) {
+            if ($this->isDropped($node)) {
+                return '';
+            }
+            if ($this->footnotes->goesToAppendix($node)) {
+                $this->footnotes->add($node, $this->scope);
+
+                return '';
+            }
+        }
         if (isset(self::MARK_TAGS[$type])) {
             $inner = $this->children($node);
             if (!$this->flavor->supports($type)) {
@@ -591,8 +622,12 @@ final class ChatPreviewRenderer
             return $this->node($block);
         }
 
-        return (isset($block->layout['snippetOriginScope']) ? $this->scoped($block, $this->children(...)) : $this->children($block))
-            . $this->caption($block);
+        return $this->paragraphContent($block) . $this->caption($block);
+    }
+
+    private function paragraphContent(Node $paragraph): string
+    {
+        return isset($paragraph->layout['snippetOriginScope']) ? $this->scoped($paragraph, $this->children(...)) : $this->children($paragraph);
     }
 
     private function taskBox(Node $item): string
