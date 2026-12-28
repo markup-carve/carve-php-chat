@@ -238,7 +238,7 @@ Keyed by Carve 0.2 AST type strings. Node fields live in `MarkupCarve\Carve\Node
 | `link.style` | `none`, `markdown`, `slackPipe`, `html` |
 | `escape.mechanism` | `backslash`, `entities`, `none` |
 | `output` | `markup` (default), `ranges` |
-| `offsets` | `utf16` (default), `utf8`, `codepoints` - range-based only |
+| `offsets` | `utf16` (default), `utf8`, `codepoints` - the unit of range offsets and of the message length |
 | `style` | style name per node, range-based only (e.g. `BOLD`) |
 | `task_checked`, `task_open` | on `list_item`: the box written before a task item (default `☑` and `☐`); an empty string drops it and reports a `list_item` loss |
 
@@ -262,6 +262,7 @@ Telegram added expandable blockquote in Bot API 7.3.
 
 ## Message length
 
-Flavors declare `limits.message`. Exceeding it records a loss; the text is
+Flavors declare `limits.message`, counted in the unit that `offsets` names: UTF-16
+code units unless the flavor says otherwise. Exceeding it records a loss; the text is
 returned whole and is **not** split. Splitting formatted text correctly (never
 inside a fence, never orphaning a `**`) is a separate problem.

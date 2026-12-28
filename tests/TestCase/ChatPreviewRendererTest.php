@@ -5,11 +5,20 @@ declare(strict_types=1);
 namespace MarkupCarve\Chat\Test\TestCase;
 
 use MarkupCarve\Carve\Carve;
+use MarkupCarve\Carve\Extension\Details;
+use MarkupCarve\Carve\Extension\Tabs;
+use MarkupCarve\Carve\Include\IncludeRequest;
+use MarkupCarve\Carve\Include\IncludeResponse;
 use MarkupCarve\Carve\Node;
+use MarkupCarve\Carve\Option\Includes;
+use MarkupCarve\Carve\Options;
+use MarkupCarve\Chat\ChatFlavor;
 use MarkupCarve\Chat\ChatPreviewRenderer;
 use MarkupCarve\Chat\ChatRenderer;
 use MarkupCarve\Chat\FlavorRegistry;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use WeakReference;
 
 final class ChatPreviewRendererTest extends TestCase
 {
@@ -50,6 +59,134 @@ final class ChatPreviewRendererTest extends TestCase
         self::assertSame('<p>Use <a href="https://example.com" rel="nofollow noopener" target="_blank">label</a>.</p>', $preview->render($document));
         self::assertSame("Use <https://example.com|label>.\n", $message->render($document));
         self::assertSame('<p>Use <a href="https://example.com" rel="nofollow noopener" target="_blank">label</a>.</p>', $preview->render($document));
+    }
+
+    /**
+     * @return array<string, array{string, string}>
+     */
+    public static function fieldContent(): array
+    {
+        return [
+            'kind of an admonition' => ["::: warning\nStop\n:::", '<p>Warning:</p><p>Stop</p>'],
+            'title of an admonition' => ["::: note \"T /em/ <\"\nx\n:::", '<p>T em &lt;:</p><p>x</p>'],
+            'title of a div' => ["{title=\"T\"}\n:::\nx\n:::", '<p>T:</p><p>x</p>'],
+            'div without a title' => [":::\nx\n:::", '<p>x</p>'],
+            'admonition in a quote' => ["> ::: tip\n> x\n> :::", '<blockquote><p>Tip:</p><p>x</p></blockquote>'],
+            'footnote' => ["Note[^x].\n\n[^x]: Hi", '<p>Note[1].</p><p>[1] Hi</p>'],
+            'footnote of two paragraphs' => ["Note[^x].\n\n[^x]: Hi\n\n    there", '<p>Note[1].</p><p>[1] Hi</p><p>there</p>'],
+            'footnote that starts with a quote' => ["Note[^x].\n\n[^x]: > a", '<p>Note[1].</p><p>[1]</p><blockquote><p>a</p></blockquote>'],
+            'definitions out of order' => ["A[^x] B[^y] C[^x].\n\n[^y]: two\n\n[^x]: one", '<p>A[1] B[2] C[1].</p><p>[1] one</p><p>[2] two</p>'],
+            'inline note' => ['A ^[*one*]', '<p>A [1]</p><p>[1] <strong>one</strong></p>'],
+            'comment in an inline note' => ["A ^[one\n%% hidden\ntwo] end", '<p>A [1] end</p><p>[1] one<br>two</p>'],
+            'note inside a note' => ["A[^x].\n\n[^x]: one[^y]\n\n[^y]: two", '<p>A[1].</p><p>[1] one[2]</p><p>[2] two</p>'],
+            'captioned image in a note' => ["A[^x]\n\n[^x]: ![alt](https://a.org)\n    ^ Cap", '<p>A[1]</p><p>[1] alt (https://a.org)</p><p>Cap</p>'],
+            'unused definition' => ["a\n\n[^unused]: Secret", '<p>a</p>'],
+            'missing definition' => ['Note[^<].', '<p>Note[^&lt;].</p>'],
+            'table cell' => ["| a[^x] | b ^[two] |\n\n[^x]: one", '<pre><code>a[1]  b [2]</code></pre><p>[1] one</p><p>[2] two</p>'],
+            'title before body' => ["::: note \"T[^a]\"\nB[^b]\n:::\n\n[^b]: two\n\n[^a]: one", '<p>T[1]:</p><p>B[2]</p><p>[1] one</p><p>[2] two</p>'],
+            'snippet copy' => ['{$s}: S[^y]' . "\n\n" . 'A[^x] {{ $s }}.' . "\n\n[^x]: one\n\n[^y]: two", '<p>A[1] S[2].</p><p>[1] one</p><p>[2] two</p>'],
+        ];
+    }
+
+    #[DataProvider('fieldContent')]
+    public function testPreviewShowsLabelsAndNotesOfTheMessage(string $source, string $expected): void
+    {
+        $registry = new FlavorRegistry();
+
+        foreach (['whatsapp', 'slack'] as $id) {
+            self::assertSame($expected, (new ChatPreviewRenderer($registry->get($id)))->render(Carve::parse($source)), $id);
+        }
+    }
+
+    public function testPreviewShowsThePanelsOfExtensions(): void
+    {
+        $tabs = ":::: tabs\n::: tab \"First\"\n{=red=}\n:::\n::: tab \"Second\"\nnext[^n]\n:::\n::::\n\n[^n]: Hi\n";
+        $details = "::: details \"More\"\nx\n:::\n";
+        $document = Carve::parse($tabs . "\n" . $details, new Options(extensions: [Tabs::bundle(), Details::bundle()]));
+
+        self::assertSame(
+            '<p>First:</p><p>red</p><p>Second:</p><p>next[1]</p><p><strong>More</strong></p><p>x</p><p>[1] Hi</p>',
+            (new ChatPreviewRenderer((new FlavorRegistry())->get('slack')))->render($document),
+        );
+    }
+
+    public function testNotesOfIncludedFilesKeepTheirOwnScope(): void
+    {
+        $files = [
+            'a.crv' => "A[^n]\n\n" . '{$s}: S[^n]' . "\n\n[^n]: apples",
+            'b.crv' => "B[^n]\n\n" . '{{ $s }}' . "\n\n" . '- {{ $s }}' . "\n\n| {{ \$s }} |\n\n[^n]: bananas",
+        ];
+        $document = Carve::parse("{{ a.crv }}\n\n{{ b.crv }}\n\nMain[^n].", new Options(includes: new Includes(
+            static fn (IncludeRequest $request): IncludeResponse => new IncludeResponse(text: $files[$request->path], id: $request->path),
+        )));
+        $flavor = (new FlavorRegistry())->get('slack');
+
+        self::assertSame("A[1]\n\nB[2]\n\nS[1]\n\n- S[1]\n\n```\nS[1]\n```\n\nMain[^n].\n\n[1] apples\n[2] bananas\n", (new ChatRenderer($flavor))->render($document));
+        self::assertSame(
+            '<p>A[1]</p><p>B[2]</p><p>S[1]</p><div>- S[1]</div><pre><code>S[1]</code></pre><p>Main[^n].</p><p>[1] apples</p><p>[2] bananas</p>',
+            (new ChatPreviewRenderer($flavor))->render($document),
+        );
+    }
+
+    /**
+     * @return array<string, array{array<string, mixed>, string, string}>
+     */
+    public static function customEntries(): array
+    {
+        $drop = ['support' => 'none', 'fallback' => 'drop'];
+        $note = "A[^x] ^[in]\n\n[^x]: one";
+
+        return [
+            'dropped markers' => [['footnote_ref' => $drop, 'inline_footnote' => $drop], $note, '<p>A </p>'],
+            'marker in a template' => [['footnote_ref' => ['support' => 'none', 'fallback' => 'inline', 'template' => '(see {content})']], $note, '<p>A(see [1]) [2]</p><p>[1] one</p><p>[2] in</p>'],
+            'native definition' => [['footnote' => ['support' => 'native']], $note, '<p>A[x] [1]</p><p>[x]: one</p><p>[1] in</p>'],
+            'inline note in place' => [['inline_footnote' => ['support' => 'native']], $note, '<p>A[1] in</p><p>[1] one</p>'],
+            'no label under another fallback' => [['admonition' => ['support' => 'none', 'fallback' => 'carve']], "::: tip\nx\n:::", '<p>x</p>'],
+            'dropped block with a note' => [['admonition' => $drop], "::: tip\nfoo[^a]\n:::\n\nbar[^b]\n\n[^a]: one\n\n[^b]: two", '<p>bar[1]</p><p>[1] two</p>'],
+            'mark in the appendix' => [['strong' => ['support' => 'none', 'fallback' => 'appendix']], "*A* B[^x].\n\n[^x]: note", '<p> B[2].</p><p>[1] A</p><p>[2] note</p>'],
+            'items of a list' => [['list' => ['support' => 'native'], 'list_item' => $drop], "1. one\n2. two", '<ol><li>one</li><li>two</li></ol>'],
+            'deletion with an insertion' => [['delete' => $drop, 'insert' => $drop], 'x {-old-}{+new+} y {-gone-}', '<p>x oldnew y </p>'],
+            'block in the appendix' => [['block_quote' => ['support' => 'none', 'fallback' => 'appendix']], "> - a\n\nB", '<p>B</p><p>[1]</p><div>- a</div>'],
+            'label in a quote without markup' => [['block_quote' => ['support' => 'none', 'fallback' => 'unwrap']], "> a\n>\n> ::: tip\n> x\n> :::", '<div>&gt; a</div><div>&gt; <p>Tip:</p><p>x</p></div>'],
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $nodes
+     * @param string $source
+     * @param string $expected
+     */
+    #[DataProvider('customEntries')]
+    public function testPreviewFollowsTheFlavorEntryOfNotesAndLabels(array $nodes, string $source, string $expected): void
+    {
+        $flavor = ChatFlavor::fromArray(['id' => 'custom', 'nodes' => $nodes], (new FlavorRegistry())->get('slack'));
+
+        self::assertSame($expected, (new ChatPreviewRenderer($flavor))->render(Carve::parse($source)));
+    }
+
+    public function testPreviewReleasesTheTree(): void
+    {
+        $renderer = new ChatPreviewRenderer((new FlavorRegistry())->get('slack'));
+        $text = new Node('text');
+        $text->f['value'] = 'hi';
+        $paragraph = new Node('paragraph', [$text]);
+        $tree = WeakReference::create($paragraph);
+
+        self::assertSame('hi', $renderer->render($paragraph));
+        unset($paragraph);
+        gc_collect_cycles();
+
+        self::assertNull($tree->get());
+    }
+
+    public function testInternalAdmonitionFragmentKeepsItsLabel(): void
+    {
+        $text = new Node('text');
+        $text->f['value'] = 'hi';
+        $admonition = new Node('admonition', [new Node('paragraph', [$text])]);
+        $admonition->f['kind'] = 'note';
+
+        self::assertSame('<p>Note:</p><p>hi</p>', (new ChatPreviewRenderer((new FlavorRegistry())->get('slack')))->render($admonition));
     }
 
     /**

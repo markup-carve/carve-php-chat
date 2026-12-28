@@ -15,6 +15,8 @@ use MarkupCarve\Carve\Options;
 use MarkupCarve\Chat\ChatRenderer;
 use MarkupCarve\Chat\Fallback;
 use MarkupCarve\Chat\FlavorRegistry;
+use MarkupCarve\Chat\Loss;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 final class LossTest extends TestCase
@@ -78,6 +80,37 @@ final class LossTest extends TestCase
         $result = (new ChatRenderer((new FlavorRegistry())->get('discord')))->renderResult($document);
 
         self::assertSame('document', $result->losses[0]->nodeType);
+    }
+
+    /**
+     * @return array<string, array{0: string, 1: string, 2: int, 3: int}>
+     */
+    public static function lengthProvider(): array
+    {
+        return [
+            'discord' => ['discord', 'é', 1999, 1],
+            'discord-bot' => ['discord-bot', 'é', 1999, 1],
+            'signal' => ['signal', 'é', 1999, 1],
+            'slack' => ['slack', 'é', 2999, 1],
+            'telegram-html' => ['telegram-html', 'é', 4095, 1],
+            'telegram-entities' => ['telegram-entities', 'é', 4095, 1],
+            'whatsapp' => ['whatsapp', 'é', 4095, 1],
+            'outside the BMP' => ['telegram-html', "\u{1F44D}", 2047, 2],
+        ];
+    }
+
+    #[DataProvider('lengthProvider')]
+    public function testLengthIsCountedInUtf16Units(string $flavor, string $char, int $fitting, int $units): void
+    {
+        $flavor = (new FlavorRegistry())->get($flavor);
+        $renderer = new ChatRenderer($flavor);
+        $over = $renderer->renderResult(Carve::parse(str_repeat($char, $fitting + 1)));
+
+        self::assertSame([], $renderer->renderResult(Carve::parse(str_repeat($char, $fitting)))->losses);
+        self::assertSame(
+            [sprintf('Rendered message length %d exceeds limit %d.', ($fitting + 1) * $units + 1, $flavor->messageLimit())],
+            array_map(static fn (Loss $loss): string => $loss->reason, $over->losses),
+        );
     }
 
     public function testLossTakesItsLineFromPositionTracking(): void

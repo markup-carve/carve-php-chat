@@ -38,26 +38,7 @@ final class ChatRenderer implements OutputWriter
      */
     private array $losses = [];
 
-    /**
-     * Each note by its number, with the include scope chain and the active snippets its body renders under.
-     *
-     * @var array<int, array{\MarkupCarve\Carve\Node, array<int>, array<string, true>}>
-     */
-    private array $appendix = [];
-
-    /**
-     * The number of each referenced footnote definition by its object id.
-     *
-     * @var array<int, int>
-     */
-    private array $footnoteNumbers = [];
-
-    /**
-     * Each footnote definition with its include scope chain, by include scope and key.
-     *
-     * @var array<int, array<string, array{\MarkupCarve\Carve\Node, array<int>}>>
-     */
-    private array $footnotes = [];
+    private Footnotes $footnotes;
 
     /**
      * @var array<int, string>
@@ -76,6 +57,8 @@ final class ChatRenderer implements OutputWriter
     private bool $rangeMode = false;
 
     private bool $verbatim = false;
+
+    private bool $inMarkdownLabel = false;
 
     /**
      * @var array<int, array<string, mixed>>
@@ -187,9 +170,11 @@ final class ChatRenderer implements OutputWriter
         $document = $document instanceof Document ? TypedSources::internal($document) : $document;
         $this->xrefLabels = $this->xrefCache[$typedDocument] ?? new XrefLabels($typedDocument);
         $this->xrefCache[$typedDocument] = $this->xrefLabels;
-        $this->losses = $this->appendix = $this->footnoteNumbers = $this->footnotes = [];
+        $this->losses = [];
+        $this->footnotes = new Footnotes($this->flavor);
         $this->styleNames = $this->styleData = [];
         $this->markerId = $this->depth = 0;
+        $this->inMarkdownLabel = false;
         $this->rangeMode = $this->flavor->output() === OutputMode::Ranges;
         $this->positions = [];
         $this->includeSites = [];
@@ -198,19 +183,19 @@ final class ChatRenderer implements OutputWriter
         $this->snippetNodes = $this->snippetBytes = 0;
         $sourceBytes = $document->f['srcByteLength'] ?? 0;
         $this->snippetByteBudget = max(self::SNIPPET_TEXT_BYTES, (is_int($sourceBytes) ? $sourceBytes : 0) * 8);
-        $this->collectSnippets($document->children ?? [], [0]);
+        DefinitionWalk::walk($document->children ?? [], [0], $this->indexDefinition(...));
         $this->indexPositions($document, $fragment ? null : json_decode(Carve::encodeTree($typedDocument), true), $sourceFile);
         $text = $this->renderNode($document);
-        if ($this->appendix !== []) {
-            $lines = [];
-            // A note body can add further notes while this runs.
-            for ($number = 1; isset($this->appendix[$number]); $number++) {
-                [$note, $this->scope, $this->activeSnippets] = $this->appendix[$number];
-                if ($note->type === 'footnote') {
-                    $this->recordLoss($note, Fallback::Appendix);
-                }
-                $lines[] = '[' . $number . '] ' . trim($this->children($note));
+        $lines = [];
+        foreach ($this->footnotes->notes() as $number => [$note, $scope, $activeSnippets]) {
+            $this->scope = $scope;
+            $this->activeSnippets = $activeSnippets;
+            if ($note->type === 'footnote') {
+                $this->recordLoss($note, Fallback::Appendix);
             }
+            $lines[] = '[' . $number . '] ' . trim($this->children($note));
+        }
+        if ($lines !== []) {
             $text = rtrim($text) . "\n\n" . implode("\n", $lines);
         }
         $text = preg_replace('/\n{3,}/', "\n\n", $text) ?? $text;
@@ -220,8 +205,9 @@ final class ChatRenderer implements OutputWriter
             [$text, $ranges] = $this->extractRanges($text);
         }
         $limit = $this->flavor->messageLimit();
-        if ($limit !== null && strlen($text) > $limit) {
-            $this->losses[] = new Loss('document', null, Fallback::Unwrap, sprintf('Rendered message length %d exceeds limit %d.', strlen($text), $limit));
+        $length = $limit === null ? 0 : OffsetMap::count($text, $this->flavor->offsetUnit());
+        if ($limit !== null && $length > $limit) {
+            $this->losses[] = new Loss('document', null, Fallback::Unwrap, sprintf('Rendered message length %d exceeds limit %d.', $length, $limit));
         }
 
         return new ChatResult($text, $this->losses, $ranges);
@@ -276,7 +262,7 @@ final class ChatRenderer implements OutputWriter
 
             return $content;
         }
-        if ($type === 'footnote' && $this->goesToAppendix($node)) {
+        if ($type === 'footnote' && $this->footnotes->goesToAppendix($node)) {
             return '';
         }
         if ($type === 'snippet_definition') {
@@ -334,10 +320,10 @@ final class ChatRenderer implements OutputWriter
             'cell_wrap' => ' ',
             'strong', 'emphasis', 'underline', 'strike', 'highlight', 'insert', 'delete', 'superscript', 'subscript', 'span', 'inline_footnote' => $this->delimited($node),
             'symbol' => ':' . $this->escapeText((string)($node->f['name'] ?? '')) . ':',
-            'footnote_ref' => $this->escapeText($this->footnoteRef($node)),
+            'footnote_ref' => $this->escapeText($this->footnotes->marker($node, $this->scope)),
             'heading_ref' => '</#' . $this->escapeText((string)($node->f['target'] ?? '')) . '>',
             'caption_number' => (string)($node->f['n'] ?? '#'),
-            'raw_inline', 'raw_text' => $this->flavor->escaper()->escape($this->stripControls($value)),
+            'raw_inline', 'raw_text' => $this->escapeText($value),
             'substitution' => $this->substitution($node),
             default => $this->content($node),
         };
@@ -360,8 +346,8 @@ final class ChatRenderer implements OutputWriter
         $this->recordLoss($node, $fallback);
         $content = match (true) {
             $fallback === Fallback::Drop => '',
-            $type === 'footnote_ref' && $fallback === Fallback::Inline => $this->template($node, $this->escapeText($this->footnoteRef($node))),
-            $type === 'footnote_ref' => $this->escapeText($this->footnoteRef($node)),
+            $type === 'footnote_ref' && $fallback === Fallback::Inline => $this->template($node, $this->escapeText($this->footnotes->marker($node, $this->scope))),
+            $type === 'footnote_ref' => $this->escapeText($this->footnotes->marker($node, $this->scope)),
             $fallback === Fallback::CodeBlock => $type === 'table' ? $this->table($node) : $this->fence(trim($this->children($node))),
             // An extension or a link gets no marker, so its content stays in place.
             $fallback === Fallback::Appendix => in_array($node->type, ['inline_extension', 'link'], true) ? $this->children($node) : $this->appendix($node),
@@ -420,70 +406,31 @@ final class ChatRenderer implements OutputWriter
     private const WRITTEN_FIELDS = ['value', 'href', 'src', 'title', 'tooltip', 'alt', 'text', 'key', 'raw'];
 
     /**
-     * The nodes no include stands inside, as carve-php's snippet registry skips them.
-     *
-     * @var array<string, true>
-     */
-    private const HOLDS_NO_SNIPPET = [
-        'paragraph' => true,
-        'heading' => true,
-        'code_block' => true,
-        'comment' => true,
-        'raw_block' => true,
-        'thematic_break' => true,
-        'line_block' => true,
-        'snippet_use' => true,
-        'cell_paragraph' => true,
-        'link_reference_definition' => true,
-        'abbreviation_def' => true,
-        'citation_definition' => true,
-        'frontmatter' => true,
-    ];
-
-    /**
      * C2-N-090: the first definition of a name in document order wins, also from an include inside a container.
      *
-     * @param array<mixed> $list Nodes, or slot arrays of nodes.
+     * @param \MarkupCarve\Carve\Node $node
      * @param array<int> $scope The include scope chain, innermost first; 0 is the document.
-     * @param int $depth
      */
-    private function collectSnippets(array $list, array $scope, int $depth = 0): void
+    private function indexDefinition(Node $node, array $scope): void
     {
-        if ($depth >= self::MAX_RENDER_DEPTH) {
-            return;
-        }
-        foreach ($list as $item) {
-            if (is_array($item)) {
-                $this->collectSnippets($item, $scope, $depth + 1);
-
-                continue;
-            }
-            if (!$item instanceof Node) {
-                continue;
-            }
-            if ($item->type === 'footnote') {
-                $this->footnotes[$scope[0]][(string)($item->f['key'] ?? '')] ??= [$item, $scope];
-            }
-            if ($item->type === 'snippet_definition') {
-                $this->snippets[(string)($item->f['name'] ?? '')] ??= [$item, $scope];
-            } elseif ($item->type === 'link_reference_definition') {
-                $this->references[$scope[0]][(string)($item->f['key'] ?? '')] ??= $item;
-            } elseif ($item->type === 'heading') {
-                $attrs = $item->f['attrs'] ?? null;
-                $id = $attrs instanceof Attrs ? $attrs->get('id') : null;
-                $id ??= $item->f['generatedId'] ?? null;
-                if (is_string($id) && $id !== '') {
-                    $this->indexing = true;
-                    try {
-                        $text = $this->plainNodes($item->children ?? []);
-                    } finally {
-                        $this->indexing = false;
-                    }
-                    $this->headings[self::labelKey($text)] ??= '#' . $id;
+        if ($node->type === 'footnote') {
+            $this->footnotes->define($node, $scope);
+        } elseif ($node->type === 'snippet_definition') {
+            $this->snippets[(string)($node->f['name'] ?? '')] ??= [$node, $scope];
+        } elseif ($node->type === 'link_reference_definition') {
+            $this->references[$scope[0]][(string)($node->f['key'] ?? '')] ??= $node;
+        } elseif ($node->type === 'heading') {
+            $attrs = $node->f['attrs'] ?? null;
+            $id = $attrs instanceof Attrs ? $attrs->get('id') : null;
+            $id ??= $node->f['generatedId'] ?? null;
+            if (is_string($id) && $id !== '') {
+                $this->indexing = true;
+                try {
+                    $text = $this->plainNodes($node->children ?? []);
+                } finally {
+                    $this->indexing = false;
                 }
-            } elseif (!isset(self::HOLDS_NO_SNIPPET[$item->type])) {
-                $inner = $item->type === 'include' ? [spl_object_id($item), ...$scope] : $scope;
-                $this->collectSnippets([$item->children ?? [], ...array_values($item->f)], $inner, $depth + 1);
+                $this->headings[self::labelKey($text)] ??= '#' . $id;
             }
         }
     }
@@ -632,7 +579,7 @@ final class ChatRenderer implements OutputWriter
     {
         return match ($node->type) {
             // An address: a delimiter escape inside it would change it.
-            'autolink' => $this->flavor->escaper()->escapeVerbatim($this->stripControls((string)LeafText::of($node))),
+            'autolink' => $this->flavor->escaper()->escapeVerbatim($this->escapeLabelBackslashes($this->stripControls((string)LeafText::of($node)))),
             'abbreviation', 'math' => $this->escapeText((string)LeafText::of($node)),
             'ruby' => LeafText::ruby($node, $this->renderNodes(...)),
             default => $this->children($node),
@@ -829,33 +776,21 @@ final class ChatRenderer implements OutputWriter
 
     private function div(Node $node): string
     {
-        $title = $node->f['title'] ?? null;
-        $label = is_array($title) ? $this->plainNodes($title) : (string)($node->f['label'] ?? $node->f['kind'] ?? '');
-        $attrs = $node->f['attrs'] ?? null;
-        if ($label === '' && $attrs instanceof Attrs) {
-            $label = (string)($attrs->get('title') ?? $attrs->get('label') ?? '');
-        }
-        if ($label === '' && is_array($attrs)) {
-            $label = (string)($attrs['title'] ?? $attrs['label'] ?? '');
-        }
-
         // The title stands above the body, so its notes are numbered first.
-        $heading = $label === '' ? '' : $this->escapeText(ucfirst($label)) . ":\n";
+        $label = LeafText::label($node, $this->plainNodes(...));
+        $heading = $label === '' ? '' : $this->escapeText($label) . ":\n";
 
         return $heading . $this->children($node);
     }
 
     private function extension(Node $node): string
     {
-        if (($node->f['name'] ?? '') === 'carve.tabs') {
+        $tabs = LeafText::tabs($node);
+        if ($tabs !== null) {
             $out = '';
-            foreach ($node->f['slots']['tabs'] ?? [] as $tab) {
-                if (!$tab instanceof Node) {
-                    continue;
-                }
-                $title = $this->plainNodes($tab->f['slots']['title'] ?? []);
-                $body = $this->renderNodes($tab->f['slots']['body'] ?? []);
-                $out .= $this->escapeText($title) . ":\n" . $body;
+            foreach ($tabs as $tab) {
+                $title = $this->plainNodes($tab['title']);
+                $out .= $this->escapeText($title) . ":\n" . $this->renderNodes($tab['body']);
             }
 
             return $out;
@@ -891,17 +826,22 @@ final class ChatRenderer implements OutputWriter
 
     private function link(Node $node): string
     {
-        $content = $this->children($node);
         $url = $this->stripControls($this->linkField($node, 'href'));
-        if ($url === '' || !$this->safeUrl($url)) {
+        $linked = $url !== '' && $this->safeUrl($url);
+        $styled = $this->rangeMode && $this->flavor->styleFor('link') !== null;
+        $outer = $this->inMarkdownLabel;
+        $this->inMarkdownLabel = $outer || ($linked && !$styled && $this->flavor->linkStyle() === LinkStyle::Markdown);
+        $content = $this->children($node);
+        $this->inMarkdownLabel = $outer;
+        if (!$linked) {
             return $content;
         }
-        if ($this->rangeMode && $this->flavor->styleFor('link') !== null) {
+        if ($styled) {
             return $this->markStyled('link', $content, ['url' => $url]);
         }
 
         return match ($this->flavor->linkStyle()) {
-            LinkStyle::Markdown => '[' . str_replace(['\\', '[', ']'], ['\\\\', '\[', '\]'], $content) . '](' . $this->escapeMarkdownDestination($url, $this->linkField($node, 'title') === '' ? null : $this->linkField($node, 'title')) . ')',
+            LinkStyle::Markdown => '[' . $this->escapeLabelBrackets($content) . '](' . $this->escapeMarkdownDestination($url, $this->linkField($node, 'title') === '' ? null : $this->linkField($node, 'title')) . ')',
             LinkStyle::SlackPipe => '<' . $this->escapeSlackUrl($url) . '|' . $content . '>',
             LinkStyle::Html => '<a href="' . $this->escapeHtmlAttribute($url) . '">' . $content . '</a>',
             LinkStyle::None => $this->template($node, $content),
@@ -930,51 +870,9 @@ final class ChatRenderer implements OutputWriter
      */
     private function appendix(Node $node): string
     {
-        $number = $this->addNote($node, $this->scope, $this->activeSnippets);
+        $number = $this->footnotes->add($node, $this->scope, $this->activeSnippets);
 
         return $node->type === 'inline_footnote' ? '[' . $number . ']' : '';
-    }
-
-    /**
-     * @param \MarkupCarve\Carve\Node $node
-     * @param array<int> $scope
-     * @param array<string, true> $activeSnippets
-     */
-    private function addNote(Node $node, array $scope, array $activeSnippets): int
-    {
-        $number = count($this->appendix) + 1;
-        $this->appendix[$number] = [$node, $scope, $activeSnippets];
-
-        return $number;
-    }
-
-    private function goesToAppendix(Node $node): bool
-    {
-        return !$this->flavor->supports($node->type) && $this->flavor->fallbackEnum($node->type) === Fallback::Appendix;
-    }
-
-    /**
-     * C2-N-055: a reference reaches the note of its own file, else of the nearest including file. C2-I-088: without
-     * one it stays as typed.
-     *
-     * Notes are numbered by first use in the message, so a snippet copy, which the parse left unnumbered, takes part.
-     */
-    private function footnoteRef(Node $node): string
-    {
-        $key = (string)($node->f['key'] ?? '');
-        foreach ($this->scope as $id) {
-            if (!isset($this->footnotes[$id][$key])) {
-                continue;
-            }
-            [$definition, $scope] = $this->footnotes[$id][$key];
-            if (!$this->goesToAppendix($definition)) {
-                return '[' . $key . ']';
-            }
-
-            return '[' . ($this->footnoteNumbers[spl_object_id($definition)] ??= $this->addNote($definition, $scope, [])) . ']';
-        }
-
-        return '[^' . $key . ']';
     }
 
     private function table(Node $node): string
@@ -1029,9 +927,9 @@ final class ChatRenderer implements OutputWriter
             }
         }
         if ($node->type === 'footnote_ref') {
-            return $this->footnoteRef($node);
+            return $this->footnotes->marker($node, $this->scope);
         }
-        if ($node->type === 'inline_footnote' && $this->goesToAppendix($node)) {
+        if ($node->type === 'inline_footnote' && $this->footnotes->goesToAppendix($node)) {
             $this->recordLoss($node, Fallback::Appendix);
 
             return $this->appendix($node);
@@ -1158,7 +1056,7 @@ final class ChatRenderer implements OutputWriter
 
         return strtr($template, [
             '{content}' => $content,
-            '{url}' => $this->flavor->escaper()->escapeVerbatim($this->stripControls($url)),
+            '{url}' => $this->flavor->escaper()->escapeVerbatim($this->escapeLabelBackslashes($this->stripControls($url))),
             '{alt}' => $this->escapeText($alt),
             '{title}' => $this->escapeText($this->linkField($node, 'title')),
             '{hashes}' => $hashes,
@@ -1174,7 +1072,29 @@ final class ChatRenderer implements OutputWriter
     {
         $content = $this->stripControls($content);
 
-        return $this->verbatim ? $this->flavor->escaper()->escapeVerbatim($content) : $this->flavor->escaper()->escape($content);
+        if ($this->verbatim) {
+            return $this->flavor->escaper()->escapeVerbatim($content);
+        }
+        // A flavor may list the backslash among its own characters.
+        $doubles = $this->flavor->escaper()->escape('\\') !== '\\';
+
+        return $this->flavor->escaper()->escape($doubles ? $content : $this->escapeLabelBackslashes($content));
+    }
+
+    /**
+     * Doubles the backslashes of document text in a Markdown link label, before the flavor adds its own escapes.
+     */
+    private function escapeLabelBackslashes(string $content): string
+    {
+        return $this->inMarkdownLabel ? str_replace('\\', '\\\\', $content) : $content;
+    }
+
+    /**
+     * Escapes the brackets of a finished Markdown link label that no escape precedes.
+     */
+    private function escapeLabelBrackets(string $content): string
+    {
+        return preg_replace('/\\\\.(*SKIP)(*FAIL)|[\[\]]/s', '\\\\$0', $content) ?? $content;
     }
 
     /**
@@ -1222,7 +1142,7 @@ final class ChatRenderer implements OutputWriter
             $start = $open[$id];
             unset($open[$id]);
             if (strlen($clean) > $start) {
-                $spans[] = [$start, strlen($clean) - $start, $this->styleNames[$id], $this->styleData[$id] ?? []];
+                $spans[] = [$start, strlen($clean), $this->styleNames[$id], $this->styleData[$id] ?? []];
             }
         }
 
@@ -1230,33 +1150,18 @@ final class ChatRenderer implements OutputWriter
         // the preview would nest them inside out.
         usort($spans, static fn (array $a, array $b): int => $a[0] <=> $b[0] ?: $b[1] <=> $a[1]);
 
+        $offsets = OffsetMap::fromBytes($clean, [...array_column($spans, 0), ...array_column($spans, 1)], $this->flavor->offsetUnit());
         $ranges = [];
-        foreach ($spans as [$start, $len, $style, $data]) {
+        foreach ($spans as [$start, $end, $style, $data]) {
             $ranges[] = new StyleRange(
-                start: $this->countUnits(substr($clean, 0, $start)),
-                length: $this->countUnits(substr($clean, $start, $len)),
+                start: $offsets[$start],
+                length: $offsets[$end] - $offsets[$start],
                 style: $style,
                 data: $data,
             );
         }
 
         return [$clean, $ranges];
-    }
-
-    /**
-     * Measures a string in the flavor's offset unit.
-     *
-     * Telegram documents its entity offsets in UTF-16 code units, so a
-     * character outside the BMP counts as two. Measuring in the wrong unit
-     * shifts every range that follows such a character.
-     */
-    private function countUnits(string $text): int
-    {
-        return match ($this->flavor->offsetUnit()) {
-            OffsetUnit::Utf8 => strlen($text),
-            OffsetUnit::Codepoints => mb_strlen($text, 'UTF-8'),
-            OffsetUnit::Utf16 => (int)(strlen(mb_convert_encoding($text, 'UTF-16LE', 'UTF-8')) / 2),
-        };
     }
 
     /**

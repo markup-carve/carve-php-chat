@@ -13,6 +13,7 @@ use MarkupCarve\Carve\Json\TypedSources;
 use MarkupCarve\Carve\Node;
 use MarkupCarve\Carve\Option\Includes;
 use MarkupCarve\Carve\Options;
+use MarkupCarve\Chat\ChatFlavor;
 use MarkupCarve\Chat\ChatPreviewRenderer;
 use MarkupCarve\Chat\ChatRenderer;
 use MarkupCarve\Chat\FlavorRegistry;
@@ -429,6 +430,46 @@ final class ChatRendererTest extends TestCase
         $rendered = (new ChatRenderer((new FlavorRegistry())->get('discord-bot')))->render($document);
 
         self::assertSame('[a\\]b](https://x.com)' . "\n", $rendered);
+    }
+
+    /**
+     * @return array<string, array{0: string, 1: string}>
+     */
+    public static function markdownLabelProvider(): array
+    {
+        return [
+            'backslash of the text' => ['C:\\\\temp', 'C:\\\\temp'],
+            'only a backslash' => ['\\\\', '\\\\'],
+            'escaped delimiter' => ['snake\\_case', 'snake\\_case'],
+            'backslash before a delimiter' => ['a\\\\\\*b', 'a\\\\\\*b'],
+            'backslash before a bracket' => ['a\\\\\\]b', 'a\\\\\\]b'],
+            'backslash before a mark' => ['a\\\\ *b*', 'a\\\\ **b**'],
+            'backslash in code' => ['`a\\b`', '`a\\b`'],
+        ];
+    }
+
+    #[DataProvider('markdownLabelProvider')]
+    public function testMarkdownLinkLabelEscapesOnlyBackslashesOfTheText(string $label, string $expected): void
+    {
+        $document = Carve::parse('[' . $label . '](https://x.com)');
+
+        $rendered = (new ChatRenderer((new FlavorRegistry())->get('discord-bot')))->render($document);
+
+        self::assertSame('[' . $expected . '](https://x.com)' . "\n", $rendered);
+    }
+
+    public function testMarkdownLinkLabelKeepsEscapesOfACustomFlavor(): void
+    {
+        $flavor = ChatFlavor::fromArray([
+            'id' => 'custom',
+            'label' => 'Custom',
+            'link' => ['style' => 'markdown'],
+            'nodes' => array_fill_keys(['paragraph', 'text', 'escaped_text', 'link'], ['support' => 'native']),
+            'escape' => ['mechanism' => 'backslash', 'chars' => '\\*[]'],
+        ]);
+        $document = Carve::parse('[a\\\\b\\*c\\]d](https://x.com)');
+
+        self::assertSame('[a\\\\b\\*c\\]d](https://x.com)' . "\n", (new ChatRenderer($flavor))->render($document));
     }
 
     /**
