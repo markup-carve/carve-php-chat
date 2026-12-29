@@ -34,6 +34,13 @@ final class ChatRenderer implements OutputWriter
     private const BLANK_LINE = "\x05";
 
     /**
+     * A backtick in what may be an address in angle brackets.
+     *
+     * @var string
+     */
+    private const BACKTICK_IN_ADDRESS = '/<(?=[^\s<>]*[:@])[^\s<>`]*+`[^\s<>]*+>/';
+
+    /**
      * @var array<\MarkupCarve\Chat\Loss>
      */
     private array $losses = [];
@@ -1091,10 +1098,63 @@ final class ChatRenderer implements OutputWriter
 
     /**
      * Escapes the brackets of a finished Markdown link label that no escape precedes.
+     *
+     * No escape works inside a code span, so its brackets stay. A run of backticks without a closing run opens none.
+     * An address in angle brackets may bind before code, so a backtick in one leaves the spans unclear: all brackets are escaped then.
      */
     private function escapeLabelBrackets(string $content): string
     {
-        return preg_replace('/\\\\.(*SKIP)(*FAIL)|[\[\]]/s', '\\\\$0', $content) ?? $content;
+        $length = strlen($content);
+        // The last run of each length tells whether an opening run has a closing one.
+        $last = [];
+        $spans = $this->writesCodeSpans() && preg_match(self::BACKTICK_IN_ADDRESS, $content) === 0;
+        if ($spans) {
+            for ($offset = strcspn($content, '`'); $offset < $length; $offset += strcspn($content, '`', $offset)) {
+                $run = strspn($content, '`', $offset);
+                $last[$run] = $offset;
+                $offset += $run;
+            }
+        }
+        $out = '';
+        for ($offset = 0; $offset < $length; $offset = $end) {
+            $end = $offset + strcspn($content, '\\`[]', $offset);
+            if ($end === $offset) {
+                $char = $content[$offset];
+                if ($char === '`') {
+                    $fence = strspn($content, '`', $offset);
+                    $end += $fence;
+                    if (($last[$fence] ?? 0) >= $end) {
+                        do {
+                            $end += strcspn($content, '`', $end);
+                            $run = strspn($content, '`', $end);
+                            $end += $run;
+                        } while ($run !== $fence);
+                    }
+                } elseif ($char === '\\') {
+                    $end += 2;
+                } else {
+                    $out .= '\\';
+                    $end++;
+                }
+            }
+            $out .= substr($content, $offset, $end - $offset);
+        }
+
+        return $out;
+    }
+
+    /**
+     * Whether the flavor puts code between equal runs of backticks.
+     */
+    private function writesCodeSpans(): bool
+    {
+        if ($this->rangeMode || !$this->flavor->supports('code')) {
+            return false;
+        }
+        $config = $this->flavor->emission('code') ?? [];
+        $open = (string)($config['open'] ?? '`');
+
+        return $open !== '' && trim($open, '`') === '' && (string)($config['close'] ?? $open) === $open;
     }
 
     /**

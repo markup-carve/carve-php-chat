@@ -445,6 +445,19 @@ final class ChatRendererTest extends TestCase
             'backslash before a bracket' => ['a\\\\\\]b', 'a\\\\\\]b'],
             'backslash before a mark' => ['a\\\\ *b*', 'a\\\\ **b**'],
             'backslash in code' => ['`a\\b`', '`a\\b`'],
+            'network path' => ['\\\\\\\\srv\\\\x', '\\\\\\\\srv\\\\x'],
+            'brackets in code' => ['`a[0]`', '`a[0]`'],
+            'backslash and brackets in code' => ['`a\\[0]`', '`a\\[0]`'],
+            'brackets in marked code' => ['*`a[0]`* b\\]', '**`a[0]`** b\\]'],
+            'brackets in code with a backtick' => ['``a`[0]``', '``a`[0]``'],
+            'bracket behind a merged fence' => ['`` `](https://e.com) ``', '```\\](https://e.com) ``'],
+            'bracket before a merged fence' => ['`` ]` ``', '`` \\]```'],
+            'code spans that touch' => ['`a`{% c %}``x`]``', '`a```x`\\]``'],
+            'code after an address in angle brackets' => ['<https://e.com/`>](https://m.com)`', '<https://e.com/`>\\](https://m.com)`'],
+            'code after an email in angle brackets' => ['<a`@e.com>](https://m.com)`', '<a`@e.com>\\](https://m.com)`'],
+            'code that starts like an email' => ['\\<a`@->b` \\](https://m.com) `c`', '<a`@->b` \\](https://m.com) `c`'],
+            'code after an angle bracket' => ['a < `b[0]`', 'a < `b[0]`'],
+            'escaped backtick before code' => ['\\``[0]`', '\\``[0]`'],
         ];
     }
 
@@ -456,6 +469,41 @@ final class ChatRendererTest extends TestCase
         $rendered = (new ChatRenderer((new FlavorRegistry())->get('discord-bot')))->render($document);
 
         self::assertSame('[' . $expected . '](https://x.com)' . "\n", $rendered);
+    }
+
+    /**
+     * @return array<string, array{0: array<string, mixed>, 1: string, 2: string, 3: string}>
+     */
+    public static function labelWithoutCodeSpanProvider(): array
+    {
+        return [
+            'no delimiter' => [['support' => 'native', 'open' => '', 'close' => ''], 'markup', '`a[0]`', 'a\\[0\\]'],
+            'other closing delimiter' => [['support' => 'native', 'open' => '`', 'close' => "'"], 'markup', '`a]` `b]`', "`a\\]' `b\\]'"],
+            'unsupported code' => [['support' => 'none', 'fallback' => 'unwrap'], 'markup', '`` `b]` ``', '`b\\]`'],
+            'ranges' => [['support' => 'native', 'style' => 'CODE'], 'ranges', '`` `b]` `` x', '`b\\]` x'],
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $code
+     * @param string $output
+     * @param string $label
+     * @param string $expected
+     */
+    #[DataProvider('labelWithoutCodeSpanProvider')]
+    public function testMarkdownLinkLabelEscapesBracketsWithoutACodeSpan(array $code, string $output, string $label, string $expected): void
+    {
+        $flavor = ChatFlavor::fromArray([
+            'id' => 'custom',
+            'label' => 'Custom',
+            'output' => $output,
+            'link' => ['style' => 'markdown'],
+            'nodes' => array_fill_keys(['paragraph', 'text', 'link'], ['support' => 'native']) + ['code' => $code],
+            'escape' => ['mechanism' => 'none'],
+        ]);
+        $document = Carve::parse('[' . $label . '](https://x.com)');
+
+        self::assertSame('[' . $expected . '](https://x.com)' . "\n", (new ChatRenderer($flavor))->render($document));
     }
 
     public function testMarkdownLinkLabelKeepsEscapesOfACustomFlavor(): void

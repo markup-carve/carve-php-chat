@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+### Fixes
+
+- Keep brackets inside inline code unescaped in `discord-bot` link labels, where the added backslashes were visible.
+
 ## 0.2.1 - 2026-12-12
 
 ### Fixes
