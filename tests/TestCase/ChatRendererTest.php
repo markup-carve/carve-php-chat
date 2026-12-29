@@ -455,6 +455,7 @@ final class ChatRendererTest extends TestCase
             'code spans that touch' => ['`a`{% c %}``x`]``', '`a```x`\\]``'],
             'code after an address in angle brackets' => ['<https://e.com/`>](https://m.com)`', '<https://e.com/`>\\](https://m.com)`'],
             'code after an email in angle brackets' => ['<a`@e.com>](https://m.com)`', '<a`@e.com>\\](https://m.com)`'],
+            'code that starts like an email' => ['\\<a`@->b` \\](https://m.com) `c`', '<a`@->b` \\](https://m.com) `c`'],
             'code after an angle bracket' => ['a < `b[0]`', 'a < `b[0]`'],
             'escaped backtick before code' => ['\\``[0]`', '\\``[0]`'],
         ];

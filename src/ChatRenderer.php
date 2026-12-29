@@ -34,11 +34,11 @@ final class ChatRenderer implements OutputWriter
     private const BLANK_LINE = "\x05";
 
     /**
-     * A URL or an email address in angle brackets, up to the closing one. With that in the pattern, PCRE would search the text for it at each match.
+     * A backtick in what may be an address in angle brackets.
      *
      * @var string
      */
-    private const ANGLE_ADDRESS = '/\G<(?:[a-z][a-z0-9+.-]{1,31}:[^\s<>]*+|[\w.!#$%&\'*+\/=?^`{|}~-]++@[a-z0-9.-]++)/i';
+    private const BACKTICK_IN_ADDRESS = '/<(?=[^\s<>]*[:@])[^\s<>`]*+`[^\s<>]*+>/';
 
     /**
      * @var array<\MarkupCarve\Chat\Loss>
@@ -1100,13 +1100,15 @@ final class ChatRenderer implements OutputWriter
      * Escapes the brackets of a finished Markdown link label that no escape precedes.
      *
      * No escape works inside a code span, so its brackets stay. A run of backticks without a closing run opens none.
+     * An address in angle brackets may bind before code, so a backtick in one leaves the spans unclear: all brackets are escaped then.
      */
     private function escapeLabelBrackets(string $content): string
     {
         $length = strlen($content);
         // The last run of each length tells whether an opening run has a closing one.
         $last = [];
-        if ($this->writesCodeSpans()) {
+        $spans = $this->writesCodeSpans() && preg_match(self::BACKTICK_IN_ADDRESS, $content) === 0;
+        if ($spans) {
             for ($offset = strcspn($content, '`'); $offset < $length; $offset += strcspn($content, '`', $offset)) {
                 $run = strspn($content, '`', $offset);
                 $last[$run] = $offset;
@@ -1115,7 +1117,7 @@ final class ChatRenderer implements OutputWriter
         }
         $out = '';
         for ($offset = 0; $offset < $length; $offset = $end) {
-            $end = $offset + strcspn($content, '\\`[]<', $offset);
+            $end = $offset + strcspn($content, '\\`[]', $offset);
             if ($end === $offset) {
                 $char = $content[$offset];
                 if ($char === '`') {
@@ -1130,16 +1132,6 @@ final class ChatRenderer implements OutputWriter
                     }
                 } elseif ($char === '\\') {
                     $end += 2;
-                } elseif ($char === '<') {
-                    // An address in angle brackets binds first, so a backtick in it opens no code span.
-                    $address = preg_match(self::ANGLE_ADDRESS, $content, $match, 0, $offset) === 1 ? $match[0] : '';
-                    if ($address !== '' && ($content[$offset + strlen($address)] ?? '') === '>') {
-                        $out .= preg_replace('/\\\\.(*SKIP)(*FAIL)|[\[\]]/s', '\\\\$0', $address) ?? $address;
-                        $end += strlen($address);
-
-                        continue;
-                    }
-                    $end++;
                 } else {
                     $out .= '\\';
                     $end++;
