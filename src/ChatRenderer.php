@@ -1096,40 +1096,39 @@ final class ChatRenderer implements OutputWriter
      */
     private function escapeLabelBrackets(string $content): string
     {
-        $runs = [];
+        $length = strlen($content);
+        // The last run of each length tells whether an opening run has a closing one.
+        $last = [];
         if ($this->writesCodeSpans()) {
-            preg_match_all('/`+/', $content, $matches, PREG_OFFSET_CAPTURE);
-            foreach ($matches[0] as [$run, $start]) {
-                $runs[strlen($run)][] = $start;
+            for ($offset = strcspn($content, '`'); $offset < $length; $offset += strcspn($content, '`', $offset)) {
+                $run = strspn($content, '`', $offset);
+                $last[$run] = $offset;
+                $offset += $run;
             }
         }
         $out = '';
-        $next = [];
-        $length = strlen($content);
-        for ($offset = 0; $offset < $length; $offset += $size) {
-            $size = strcspn($content, '\\`[]', $offset);
-            if ($size === 0) {
+        for ($offset = 0; $offset < $length; $offset = $end) {
+            $end = $offset + strcspn($content, '\\`[]', $offset);
+            if ($end === $offset) {
                 $char = $content[$offset];
-                $size = match ($char) {
-                    '\\' => 2,
-                    '`' => strspn($content, '`', $offset),
-                    default => 1,
-                };
                 if ($char === '`') {
-                    $fence = $size;
-                    $index = $next[$fence] ?? 0;
-                    while (($runs[$fence][$index] ?? $length) < $offset + $fence) {
-                        $index++;
+                    $fence = strspn($content, '`', $offset);
+                    $end += $fence;
+                    if (($last[$fence] ?? 0) >= $end) {
+                        do {
+                            $end += strcspn($content, '`', $end);
+                            $run = strspn($content, '`', $end);
+                            $end += $run;
+                        } while ($run !== $fence);
                     }
-                    $next[$fence] = $index;
-                    if (isset($runs[$fence][$index])) {
-                        $size = $runs[$fence][$index] + $fence - $offset;
-                    }
-                } elseif ($char !== '\\') {
+                } elseif ($char === '\\') {
+                    $end += 2;
+                } else {
                     $out .= '\\';
+                    $end++;
                 }
             }
-            $out .= substr($content, $offset, $size);
+            $out .= substr($content, $offset, $end - $offset);
         }
 
         return $out;
