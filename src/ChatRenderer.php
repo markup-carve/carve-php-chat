@@ -34,6 +34,13 @@ final class ChatRenderer implements OutputWriter
     private const BLANK_LINE = "\x05";
 
     /**
+     * Stand for the brackets of a code span until the Markdown link label around it is escaped. Document text cannot hold them.
+     *
+     * @var array<string, string>
+     */
+    private const CODE_BRACKETS = ['[' => "\x06", ']' => "\x07"];
+
+    /**
      * @var array<\MarkupCarve\Chat\Loss>
      */
     private array $losses = [];
@@ -662,6 +669,10 @@ final class ChatRenderer implements OutputWriter
         if ($open !== '' && str_contains($content, $open)) {
             $open = $close = str_repeat($open[0], max(strlen($open), $this->longestRun($content, $open[0]) + 1));
         }
+        if ($this->inMarkdownLabel && str_starts_with($open, '`')) {
+            // No escape works inside a code span, so the label must leave these brackets alone.
+            $content = strtr($content, self::CODE_BRACKETS);
+        }
 
         return $open . $content . $close;
     }
@@ -841,7 +852,7 @@ final class ChatRenderer implements OutputWriter
         }
 
         return match ($this->flavor->linkStyle()) {
-            LinkStyle::Markdown => '[' . $this->escapeLabelBrackets($content) . '](' . $this->escapeMarkdownDestination($url, $this->linkField($node, 'title') === '' ? null : $this->linkField($node, 'title')) . ')',
+            LinkStyle::Markdown => '[' . $this->escapeLabelBrackets($content, !$outer) . '](' . $this->escapeMarkdownDestination($url, $this->linkField($node, 'title') === '' ? null : $this->linkField($node, 'title')) . ')',
             LinkStyle::SlackPipe => '<' . $this->escapeSlackUrl($url) . '|' . $content . '>',
             LinkStyle::Html => '<a href="' . $this->escapeHtmlAttribute($url) . '">' . $content . '</a>',
             LinkStyle::None => $this->template($node, $content),
@@ -1091,10 +1102,17 @@ final class ChatRenderer implements OutputWriter
 
     /**
      * Escapes the brackets of a finished Markdown link label that no escape precedes.
+     *
+     * The brackets of code come back unescaped in the outermost label.
+     *
+     * @param string $content
+     * @param bool $outermost
      */
-    private function escapeLabelBrackets(string $content): string
+    private function escapeLabelBrackets(string $content, bool $outermost): string
     {
-        return preg_replace('/\\\\.(*SKIP)(*FAIL)|[\[\]]/s', '\\\\$0', $content) ?? $content;
+        $content = preg_replace('/\\\\.(*SKIP)(*FAIL)|[\[\]]/s', '\\\\$0', $content) ?? $content;
+
+        return $outermost ? strtr($content, array_flip(self::CODE_BRACKETS)) : $content;
     }
 
     /**
