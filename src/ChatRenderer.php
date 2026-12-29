@@ -34,11 +34,11 @@ final class ChatRenderer implements OutputWriter
     private const BLANK_LINE = "\x05";
 
     /**
-     * A URL or an email address in angle brackets.
+     * A URL or an email address in angle brackets, up to the closing one. With that in the pattern, PCRE would search the text for it at each match.
      *
      * @var string
      */
-    private const ANGLE_ADDRESS = '/\G<(?:[a-z][a-z0-9+.-]{1,31}:[^\s<>]*+|[\w.!#$%&\'*+\/=?^`{|}~-]++@[a-z0-9.-]++)>/i';
+    private const ANGLE_ADDRESS = '/\G<(?:[a-z][a-z0-9+.-]{1,31}:[^\s<>]*+|[\w.!#$%&\'*+\/=?^`{|}~-]++@[a-z0-9.-]++)/i';
 
     /**
      * @var array<\MarkupCarve\Chat\Loss>
@@ -1132,9 +1132,10 @@ final class ChatRenderer implements OutputWriter
                     $end += 2;
                 } elseif ($char === '<') {
                     // An address in angle brackets binds first, so a backtick in it opens no code span.
-                    if (preg_match(self::ANGLE_ADDRESS, $content, $match, 0, $offset) === 1) {
-                        $out .= preg_replace('/\\\\.(*SKIP)(*FAIL)|[\[\]]/s', '\\\\$0', $match[0]) ?? $match[0];
-                        $end += strlen($match[0]);
+                    $address = preg_match(self::ANGLE_ADDRESS, $content, $match, 0, $offset) === 1 ? $match[0] : '';
+                    if ($address !== '' && ($content[$offset + strlen($address)] ?? '') === '>') {
+                        $out .= preg_replace('/\\\\.(*SKIP)(*FAIL)|[\[\]]/s', '\\\\$0', $address) ?? $address;
+                        $end += strlen($address);
 
                         continue;
                     }
