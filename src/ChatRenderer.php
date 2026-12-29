@@ -1096,16 +1096,57 @@ final class ChatRenderer implements OutputWriter
      */
     private function escapeLabelBrackets(string $content): string
     {
-        $config = $this->flavor->emission('code');
-        $span = $config !== null && str_contains((string)($config['open'] ?? '`'), '`')
-            ? '|(`++)(?:[^`]++(?:(?!\1(?!`))`++[^`]++)*+\1(?!`))?'
-            : '';
+        $runs = [];
+        if ($this->writesCodeSpans()) {
+            preg_match_all('/`+/', $content, $matches, PREG_OFFSET_CAPTURE);
+            foreach ($matches[0] as [$run, $start]) {
+                $runs[strlen($run)][] = $start;
+            }
+        }
+        $out = '';
+        $next = [];
+        $length = strlen($content);
+        for ($offset = 0; $offset < $length; $offset += $size) {
+            $size = strcspn($content, '\\`[]', $offset);
+            if ($size === 0) {
+                $char = $content[$offset];
+                $size = match ($char) {
+                    '\\' => 2,
+                    '`' => strspn($content, '`', $offset),
+                    default => 1,
+                };
+                if ($char === '`') {
+                    $fence = $size;
+                    $index = $next[$fence] ?? 0;
+                    while (($runs[$fence][$index] ?? $length) < $offset + $fence) {
+                        $index++;
+                    }
+                    $next[$fence] = $index;
+                    if (isset($runs[$fence][$index])) {
+                        $size = $runs[$fence][$index] + $fence - $offset;
+                    }
+                } elseif ($char !== '\\') {
+                    $out .= '\\';
+                }
+            }
+            $out .= substr($content, $offset, $size);
+        }
 
-        return preg_replace_callback(
-            '/\\\\.' . $span . '|[\[\]]/s',
-            static fn (array $match): string => $match[0] === '[' || $match[0] === ']' ? '\\' . $match[0] : $match[0],
-            $content,
-        ) ?? $content;
+        return $out;
+    }
+
+    /**
+     * Whether the flavor puts code between equal runs of backticks.
+     */
+    private function writesCodeSpans(): bool
+    {
+        if ($this->rangeMode || !$this->flavor->supports('code')) {
+            return false;
+        }
+        $config = $this->flavor->emission('code') ?? [];
+        $open = (string)($config['open'] ?? '`');
+
+        return $open !== '' && trim($open, '`') === '' && (string)($config['close'] ?? $open) === $open;
     }
 
     /**

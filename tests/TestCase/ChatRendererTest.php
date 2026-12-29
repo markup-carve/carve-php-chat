@@ -467,19 +467,39 @@ final class ChatRendererTest extends TestCase
         self::assertSame('[' . $expected . '](https://x.com)' . "\n", $rendered);
     }
 
-    public function testMarkdownLinkLabelEscapesBracketsOfCodeWithoutACodeSpan(): void
+    /**
+     * @return array<string, array{0: array<string, mixed>, 1: string, 2: string, 3: string}>
+     */
+    public static function labelWithoutCodeSpanProvider(): array
+    {
+        return [
+            'no delimiter' => [['support' => 'native', 'open' => '', 'close' => ''], 'markup', '`a[0]`', 'a\\[0\\]'],
+            'other closing delimiter' => [['support' => 'native', 'open' => '`', 'close' => "'"], 'markup', '`a]` `b]`', "`a\\]' `b\\]'"],
+            'unsupported code' => [['support' => 'none', 'fallback' => 'unwrap'], 'markup', '`` `b]` ``', '`b\\]`'],
+            'ranges' => [['support' => 'native', 'style' => 'CODE'], 'ranges', '`` `b]` `` x', '`b\\]` x'],
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $code
+     * @param string $output
+     * @param string $label
+     * @param string $expected
+     */
+    #[DataProvider('labelWithoutCodeSpanProvider')]
+    public function testMarkdownLinkLabelEscapesBracketsWithoutACodeSpan(array $code, string $output, string $label, string $expected): void
     {
         $flavor = ChatFlavor::fromArray([
             'id' => 'custom',
             'label' => 'Custom',
+            'output' => $output,
             'link' => ['style' => 'markdown'],
-            'nodes' => array_fill_keys(['paragraph', 'text', 'link'], ['support' => 'native'])
-                + ['code' => ['support' => 'native', 'open' => '', 'close' => '']],
+            'nodes' => array_fill_keys(['paragraph', 'text', 'link'], ['support' => 'native']) + ['code' => $code],
             'escape' => ['mechanism' => 'none'],
         ]);
-        $document = Carve::parse('[`a[0]`](https://x.com)');
+        $document = Carve::parse('[' . $label . '](https://x.com)');
 
-        self::assertSame('[a\\[0\\]](https://x.com)' . "\n", (new ChatRenderer($flavor))->render($document));
+        self::assertSame('[' . $expected . '](https://x.com)' . "\n", (new ChatRenderer($flavor))->render($document));
     }
 
     public function testMarkdownLinkLabelKeepsEscapesOfACustomFlavor(): void
