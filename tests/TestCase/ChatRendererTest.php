@@ -450,6 +450,10 @@ final class ChatRendererTest extends TestCase
             'backslash and brackets in code' => ['`a\\[0]`', '`a\\[0]`'],
             'brackets in marked code' => ['*`a[0]`* b\\]', '**`a[0]`** b\\]'],
             'brackets in code with a backtick' => ['``a`[0]``', '``a`[0]``'],
+            'bracket behind a merged fence' => ['`` `](https://e.com) ``', '```\\](https://e.com) ``'],
+            'bracket before a merged fence' => ['`` ]` ``', '`` \\]```'],
+            'code spans that touch' => ['`a`{% c %}``x`]``', '`a```x`\\]``'],
+            'escaped backtick before code' => ['\\``[0]`', '\\``[0]`'],
         ];
     }
 
