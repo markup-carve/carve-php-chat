@@ -34,6 +34,13 @@ final class ChatRenderer implements OutputWriter
     private const BLANK_LINE = "\x05";
 
     /**
+     * A URL or an email address in angle brackets.
+     *
+     * @var string
+     */
+    private const ANGLE_ADDRESS = '/\G<(?:[a-z][a-z0-9+.-]{1,31}:[^\s<>]*+|[\w.!#$%&\'*+\/=?^`{|}~-]++@[a-z0-9.-]++)>/i';
+
+    /**
      * @var array<\MarkupCarve\Chat\Loss>
      */
     private array $losses = [];
@@ -1108,7 +1115,7 @@ final class ChatRenderer implements OutputWriter
         }
         $out = '';
         for ($offset = 0; $offset < $length; $offset = $end) {
-            $end = $offset + strcspn($content, '\\`[]', $offset);
+            $end = $offset + strcspn($content, '\\`[]<', $offset);
             if ($end === $offset) {
                 $char = $content[$offset];
                 if ($char === '`') {
@@ -1123,6 +1130,15 @@ final class ChatRenderer implements OutputWriter
                     }
                 } elseif ($char === '\\') {
                     $end += 2;
+                } elseif ($char === '<') {
+                    // An address in angle brackets binds first, so a backtick in it opens no code span.
+                    if (preg_match(self::ANGLE_ADDRESS, $content, $match, 0, $offset) === 1) {
+                        $out .= preg_replace('/\\\\.(*SKIP)(*FAIL)|[\[\]]/s', '\\\\$0', $match[0]) ?? $match[0];
+                        $end += strlen($match[0]);
+
+                        continue;
+                    }
+                    $end++;
                 } else {
                     $out .= '\\';
                     $end++;

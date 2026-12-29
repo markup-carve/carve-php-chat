@@ -453,6 +453,9 @@ final class ChatRendererTest extends TestCase
             'bracket behind a merged fence' => ['`` `](https://e.com) ``', '```\\](https://e.com) ``'],
             'bracket before a merged fence' => ['`` ]` ``', '`` \\]```'],
             'code spans that touch' => ['`a`{% c %}``x`]``', '`a```x`\\]``'],
+            'code after an address in angle brackets' => ['<https://e.com/`>](https://m.com)`', '<https://e.com/`>\\](https://m.com)`'],
+            'code after an email in angle brackets' => ['<a`@e.com>](https://m.com)`', '<a`@e.com>\\](https://m.com)`'],
+            'code after an angle bracket' => ['a < `b[0]`', 'a < `b[0]`'],
             'escaped backtick before code' => ['\\``[0]`', '\\``[0]`'],
         ];
     }
