@@ -490,6 +490,13 @@ final class ChatPreviewRendererTest extends TestCase
         self::assertSame(['#Acme-2', '#Acme'], $targets($outside));
     }
 
+    public function testPreviewHasNoLinkWhereTheExpansionTakesTheHeadingAway(): void
+    {
+        $source = '{$w}: B' . "\n\n" . '{$n}: [t][A]' . "\n\n" . '{{ $n }} [u][A]' . "\n\n" . '= A{{ $w }}';
+
+        self::assertSame('<p>t u</p><p><strong>AB</strong></p>', $this->slackPreview(Carve::parse($source)));
+    }
+
     public function testPreviewOfAnEngineTreeKeepsItsHeadingIdMode(): void
     {
         $source = '{$product}: Acme' . "\n\n" . '{$note}: [t][Acme]' . "\n\n" . '{{ $note }}' . "\n\n" . '= {{ $product }}';

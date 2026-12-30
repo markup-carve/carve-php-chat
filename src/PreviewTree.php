@@ -99,8 +99,9 @@ final class PreviewTree
     {
         $this->pair($tree, $view);
         foreach ($this->references as [$node, $resolved]) {
-            if (self::hasFragment($node) && self::hasFragment($resolved)) {
-                $node->f['href'] = $resolved->f['href'];
+            if (self::hasFragment($node)) {
+                // The expansion can also take the heading away from a reference.
+                unset($node->f['href']);
             }
             foreach (self::ADDRESS as $field) {
                 $value = $resolved->f[$field] ?? null;
