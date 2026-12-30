@@ -5,12 +5,12 @@ declare(strict_types=1);
 namespace MarkupCarve\Chat;
 
 use MarkupCarve\Carve\Ast\Node\Document;
-use MarkupCarve\Carve\Attrs;
-use MarkupCarve\Carve\Engine;
 use MarkupCarve\Carve\EngineOptions;
+use MarkupCarve\Carve\Export\ExportHeadingIds;
 use MarkupCarve\Carve\Extension\Extensions;
 use MarkupCarve\Carve\Json\TypedSources;
 use MarkupCarve\Carve\Node;
+use MarkupCarve\Carve\Resolve\Resolver;
 use MarkupCarve\Carve\Resolve\Walk;
 use MarkupCarve\Carve\Snippet\Expander as SnippetExpander;
 
@@ -29,20 +29,6 @@ final class PreviewTree
     private const ADDRESS = ['href', 'src', 'title', 'tooltip'];
 
     /**
-     * The fragment of each heading in the engine view with its fragment in the document, or null without an id there.
-     *
-     * @var array<string, string|null>
-     */
-    private array $fragments = [];
-
-    /**
-     * The addresses of the link definitions, by their key.
-     *
-     * @var array<string, array<string, true>>
-     */
-    private array $definitions = [];
-
-    /**
      * The unresolved references of the copy, each with its counterpart in the engine view.
      *
      * @var array<array{\MarkupCarve\Carve\Node, \MarkupCarve\Carve\Node}>
@@ -55,10 +41,27 @@ final class PreviewTree
         SnippetExpander::expand($tree, false, (new EngineOptions())->semanticKeys);
         if (self::hasUnresolvedReference($tree)) {
             // The view numbers captions and headings again, so only the missing addresses come from it.
-            (new self())->resolve($tree, Engine::renderView(TypedSources::input($document)));
+            (new self())->resolve($tree, self::view($document, $tree));
         }
 
         return $tree;
+    }
+
+    /**
+     * The expanded tree as the engine resolves it for HTML, with the heading id mode of the parse. A tree without a
+     * parse takes the mode that its ids carry.
+     */
+    private static function view(Document $document, Node $tree): Node
+    {
+        $origin = TypedSources::origin($document);
+        $ids = $origin->headingIds ?? ExportHeadingIds::of(TypedSources::internal($document), null, $origin?->quotes);
+        $options = new EngineOptions();
+        $options->parseIds = $ids === null;
+        $options->headingIds = $ids ?? $options->headingIds;
+        $view = Extensions::copy($tree);
+        Resolver::resolve($view, $origin?->source, $options);
+
+        return $view;
     }
 
     private static function hasUnresolvedReference(Node $node): bool
@@ -88,9 +91,6 @@ final class PreviewTree
         foreach ($this->references as [$node, $resolved]) {
             foreach (self::ADDRESS as $field) {
                 $value = $resolved->f[$field] ?? null;
-                if ($field === 'href' && is_string($value)) {
-                    $value = $this->address($node, $value);
-                }
                 if (is_string($value)) {
                     $node->f[$field] ??= $value;
                 }
@@ -99,29 +99,12 @@ final class PreviewTree
     }
 
     /**
-     * Only a reference to a heading takes its fragment from the document; an address from a definition stays.
-     */
-    private function address(Node $reference, string $href): ?string
-    {
-        $defined = isset($this->definitions[(string)($reference->f['key'] ?? '')][$href]);
-
-        return $defined || !array_key_exists($href, $this->fragments) ? $href : $this->fragments[$href];
-    }
-
-    /**
-     * Both trees come from the same document and the same snippet pass, so their nodes stand in the same places.
+     * The view is a copy of the tree, so their nodes stand in the same places.
      */
     private function pair(Node $node, Node $view): void
     {
         if ($node->type !== $view->type) {
             return;
-        }
-        if ($node->type === 'heading') {
-            $id = self::id($node);
-            $this->fragments['#' . self::id($view)] = $id === '' ? null : '#' . $id;
-        }
-        if ($node->type === 'link_reference_definition' && is_string($node->f['href'] ?? null)) {
-            $this->definitions[(string)($node->f['key'] ?? '')][$node->f['href']] = true;
         }
         if (self::isUnresolved($node)) {
             $this->references[] = [$node, $view];
@@ -132,13 +115,5 @@ final class PreviewTree
                 $this->pair($child, $viewKids[$index]);
             }
         }
-    }
-
-    private static function id(Node $heading): string
-    {
-        $attrs = $heading->f['attrs'] ?? null;
-        $id = ($attrs instanceof Attrs ? $attrs->get('id') : null) ?? $heading->f['generatedId'] ?? '';
-
-        return is_string($id) ? $id : '';
     }
 }

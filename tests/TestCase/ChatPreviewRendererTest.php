@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MarkupCarve\Chat\Test\TestCase;
 
+use MarkupCarve\Carve\Ast\Node\Document;
 use MarkupCarve\Carve\Carve;
 use MarkupCarve\Carve\Extension\Details;
 use MarkupCarve\Carve\Extension\Tabs;
@@ -431,5 +432,66 @@ final class ChatPreviewRendererTest extends TestCase
 
         self::assertSame("*Hello*\n\nl\n", (new ChatRenderer($flavor))->render($document));
         self::assertSame('<p><strong>Hello</strong></p><p>l</p>', (new ChatPreviewRenderer($flavor))->render($document));
+    }
+
+    /**
+     * @return array<string, array{string, string, string}>
+     */
+    public static function snippetHeadings(): array
+    {
+        $snippets = '{$product}: Acme' . "\n\n" . '{$v}: 1.2' . "\n\n";
+        $use = static fn (string $key): string => '{$note}: [t][' . $key . ']' . "\n\n" . '{{ $note }}' . "\n\n";
+
+        return [
+            'snippet' => [$snippets . $use('Acme') . '= {{ $product }}', 'Acme', 'acme'],
+            'snippet and text' => [$snippets . $use('Version 1.2') . '= Version {{ $v }}', 'Version-1-2', 'version-1-2'],
+            'text before the same text' => [$snippets . $use('Acme') . '= Acme' . "\n\n" . '= {{ $product }}', 'Acme', 'acme'],
+            'text after the same text' => [$snippets . $use('Acme') . '= {{ $product }}' . "\n\n" . '= Acme', 'Acme', 'acme'],
+            'text beside a snippet' => [$snippets . $use('Version') . '= Version {{ $v }}' . "\n\n" . '= Version', 'Version', 'version'],
+            'own id' => [$snippets . $use('Acme') . "{#Own}\n" . '= {{ $product }}', 'Own', 'Own'],
+        ];
+    }
+
+    #[DataProvider('snippetHeadings')]
+    public function testPreviewLinksToAHeadingWithASnippetAsTheHtmlDoes(string $source, string $kept, string $lower): void
+    {
+        foreach ([[HeadingIds::KeepCase, $kept], [HeadingIds::Lower, $lower]] as [$mode, $id]) {
+            $options = new Options(headingIds: $mode);
+            $document = Carve::parse($source, $options);
+            $html = Carve::render($document, $options);
+
+            self::assertStringContainsString('<a href="#' . $id . '">t</a>', $html, $mode->value);
+            self::assertStringContainsString('id="' . $id . '"', $html, $mode->value);
+            self::assertStringContainsString('<a href="#' . $id . '" ', $this->slackPreview($document), $mode->value);
+        }
+    }
+
+    public function testPreviewLinksAReferenceOutsideASnippetToAHeadingWithASnippet(): void
+    {
+        $document = Carve::parse('{$v}: 1.2' . "\n\n" . '[t][Version 1.2]' . "\n\n" . '= Version {{ $v }}');
+
+        self::assertStringContainsString('<a href="#Version-1-2" ', $this->slackPreview($document));
+    }
+
+    public function testPreviewOfATreeWithoutAParseTakesTheHeadingIdsOfTheTree(): void
+    {
+        $source = '{$v}: 1.2' . "\n\n" . '{$note}: [t][Version 1.2]' . "\n\n" . '{{ $note }}' . "\n\n" . '= Version {{ $v }}';
+        $document = Carve::parse($source, new Options(headingIds: HeadingIds::Lower));
+        $decoded = Carve::decodeTree(Carve::encodeTree($document));
+
+        self::assertStringContainsString('<a href="#version-1-2" ', $this->slackPreview($decoded));
+    }
+
+    public function testPreviewHasNoLinkToAHeadingWithASnippetWithoutAnId(): void
+    {
+        $source = '{$product}: Acme' . "\n\n" . '{$note}: [t][Acme]' . "\n\n" . '{{ $note }}' . "\n\n" . '= {{ $product }}';
+        $document = Carve::parse($source, new Options(headingIds: HeadingIds::Off));
+
+        self::assertSame('<p>t</p><p><strong>Acme</strong></p>', $this->slackPreview($document));
+    }
+
+    private function slackPreview(Document $document): string
+    {
+        return (new ChatPreviewRenderer((new FlavorRegistry())->get('slack')))->render($document);
     }
 }
