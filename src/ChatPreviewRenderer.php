@@ -118,6 +118,10 @@ final class ChatPreviewRenderer
         }
 
         $typed = $document instanceof Document ? $document : TypedTree::fromInternal($document, null);
+        $headingIds = $document instanceof Node ? $document->resolvedHeadingIds() : null;
+        if ($headingIds !== null) {
+            TypedSources::rememberResolvedHeadingIds($typed, $headingIds);
+        }
         $this->xrefLabels = $this->xrefCache[$typed] ?? new XrefLabels($typed);
         $this->xrefCache[$typed] = $this->xrefLabels;
         $origin = TypedSources::origin($typed);

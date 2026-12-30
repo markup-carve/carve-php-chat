@@ -6,6 +6,7 @@ namespace MarkupCarve\Chat\Test\TestCase;
 
 use MarkupCarve\Carve\Ast\Node\Document;
 use MarkupCarve\Carve\Carve;
+use MarkupCarve\Carve\Engine;
 use MarkupCarve\Carve\Extension\Details;
 use MarkupCarve\Carve\Extension\Tabs;
 use MarkupCarve\Carve\Include\IncludeRequest;
@@ -471,6 +472,31 @@ final class ChatPreviewRendererTest extends TestCase
         $document = Carve::parse('{$v}: 1.2' . "\n\n" . '[t][Version 1.2]' . "\n\n" . '= Version {{ $v }}');
 
         self::assertStringContainsString('<a href="#Version-1-2" ', $this->slackPreview($document));
+    }
+
+    public function testPreviewLinksFollowAHeadingWhoseIdTheExpansionChanges(): void
+    {
+        $source = '{$v}: Acme' . "\n\n" . '{$n}: [t][Acme]' . "\n\n" . '{{ $n }} [t][Acme] [t][r]' . "\n\n"
+            . '= {{ $v }}!' . "\n\n= Acme\n\n[r]: #Acme";
+        $outside = str_replace('{{ $n }} ', '', $source);
+        $targets = function (string $source): array {
+            preg_match_all('/<a href="([^"]*)"/', $this->slackPreview(Carve::parse($source)), $links);
+
+            return $links[1];
+        };
+
+        self::assertStringContainsString('<section id="Acme-2">', Carve::render(Carve::parse($source)));
+        self::assertSame(['#Acme-2', '#Acme-2', '#Acme'], $targets($source));
+        self::assertSame(['#Acme-2', '#Acme'], $targets($outside));
+    }
+
+    public function testPreviewOfAnEngineTreeKeepsItsHeadingIdMode(): void
+    {
+        $source = '{$product}: Acme' . "\n\n" . '{$note}: [t][Acme]' . "\n\n" . '{{ $note }}' . "\n\n" . '= {{ $product }}';
+        $tree = Engine::parse($source, ['headingIds' => 'lower']);
+        $preview = new ChatPreviewRenderer((new FlavorRegistry())->get('slack'));
+
+        self::assertStringContainsString('<a href="#acme" ', $preview->render($tree));
     }
 
     public function testPreviewOfATreeWithoutAParseTakesTheHeadingIdsOfTheTree(): void

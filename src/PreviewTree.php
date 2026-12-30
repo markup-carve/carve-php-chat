@@ -29,7 +29,7 @@ final class PreviewTree
     private const ADDRESS = ['href', 'src', 'title', 'tooltip'];
 
     /**
-     * The unresolved references of the copy, each with its counterpart in the engine view.
+     * The references of the copy to resolve, each with its counterpart in the engine view.
      *
      * @var array<array{\MarkupCarve\Carve\Node, \MarkupCarve\Carve\Node}>
      */
@@ -39,8 +39,8 @@ final class PreviewTree
     {
         $tree = Extensions::copy(TypedSources::internal($document));
         SnippetExpander::expand($tree, false, (new EngineOptions())->semanticKeys);
-        if (self::hasUnresolvedReference($tree)) {
-            // The view numbers captions and headings again, so only the missing addresses come from it.
+        if (self::hasOpenReference($tree)) {
+            // The view numbers captions again, so only addresses come from it.
             (new self())->resolve($tree, self::view($document, $tree));
         }
 
@@ -54,7 +54,9 @@ final class PreviewTree
     private static function view(Document $document, Node $tree): Node
     {
         $origin = TypedSources::origin($document);
-        $ids = $origin->headingIds ?? ExportHeadingIds::of(TypedSources::internal($document), null, $origin?->quotes);
+        $ids = $origin->headingIds
+            ?? TypedSources::resolvedHeadingIds($document)
+            ?? ExportHeadingIds::of(TypedSources::internal($document), null, $origin?->quotes);
         $options = new EngineOptions();
         $options->parseIds = $ids === null;
         $options->headingIds = $ids ?? $options->headingIds;
@@ -64,13 +66,13 @@ final class PreviewTree
         return $view;
     }
 
-    private static function hasUnresolvedReference(Node $node): bool
+    private static function hasOpenReference(Node $node): bool
     {
-        if (self::isUnresolved($node)) {
+        if (self::isOpen($node)) {
             return true;
         }
         foreach (Walk::allKids($node) as $child) {
-            if (self::hasUnresolvedReference($child)) {
+            if (self::hasOpenReference($child)) {
                 return true;
             }
         }
@@ -78,17 +80,28 @@ final class PreviewTree
         return false;
     }
 
-    private static function isUnresolved(Node $node): bool
+    /**
+     * A reference without an address, or to a fragment: the expansion can change the id of any heading.
+     */
+    private static function isOpen(Node $node): bool
     {
         return ($node->type === 'link' || $node->type === 'image')
             && isset($node->f['refForm'])
-            && !isset($node->f[$node->type === 'image' ? 'src' : 'href']);
+            && (!isset($node->f[$node->type === 'image' ? 'src' : 'href']) || self::hasFragment($node));
+    }
+
+    private static function hasFragment(Node $node): bool
+    {
+        return $node->type === 'link' && is_string($node->f['href'] ?? null) && str_starts_with($node->f['href'], '#');
     }
 
     private function resolve(Node $tree, Node $view): void
     {
         $this->pair($tree, $view);
         foreach ($this->references as [$node, $resolved]) {
+            if (self::hasFragment($node) && self::hasFragment($resolved)) {
+                $node->f['href'] = $resolved->f['href'];
+            }
             foreach (self::ADDRESS as $field) {
                 $value = $resolved->f[$field] ?? null;
                 if (is_string($value)) {
@@ -106,7 +119,7 @@ final class PreviewTree
         if ($node->type !== $view->type) {
             return;
         }
-        if (self::isUnresolved($node)) {
+        if (self::isOpen($node)) {
             $this->references[] = [$node, $view];
         }
         $viewKids = Walk::allKids($view);
