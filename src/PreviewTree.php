@@ -30,11 +30,18 @@ final class PreviewTree
     private const ADDRESS = ['href', 'src', 'title', 'tooltip'];
 
     /**
-     * The fragment of each heading in the engine view with its fragment in the document.
+     * The fragment of each heading in the engine view with its fragment in the document, or null without an id there.
      *
-     * @var array<string, string>
+     * @var array<string, string|null>
      */
     private array $fragments = [];
+
+    /**
+     * The addresses of the link definitions, by their key.
+     *
+     * @var array<string, array<string, true>>
+     */
+    private array $definitions = [];
 
     /**
      * The unresolved references of the copy, each with its counterpart in the engine view.
@@ -95,11 +102,24 @@ final class PreviewTree
         foreach ($this->references as [$node, $resolved]) {
             foreach (self::ADDRESS as $field) {
                 $value = $resolved->f[$field] ?? null;
+                if ($field === 'href' && is_string($value)) {
+                    $value = $this->address($node, $value);
+                }
                 if (is_string($value)) {
-                    $node->f[$field] ??= $field === 'href' ? $this->fragments[$value] ?? $value : $value;
+                    $node->f[$field] ??= $value;
                 }
             }
         }
+    }
+
+    /**
+     * Only a reference to a heading takes its fragment from the document; an address from a definition stays.
+     */
+    private function address(Node $reference, string $href): ?string
+    {
+        $defined = isset($this->definitions[(string)($reference->f['key'] ?? '')][$href]);
+
+        return $defined || !array_key_exists($href, $this->fragments) ? $href : $this->fragments[$href];
     }
 
     /**
@@ -111,7 +131,11 @@ final class PreviewTree
             return;
         }
         if ($node->type === 'heading') {
-            $this->fragments['#' . self::id($view)] ??= '#' . self::id($node);
+            $id = self::id($node);
+            $this->fragments['#' . self::id($view)] = $id === '' ? null : '#' . $id;
+        }
+        if ($node->type === 'link_reference_definition' && is_string($node->f['href'] ?? null)) {
+            $this->definitions[(string)($node->f['key'] ?? '')][$node->f['href']] = true;
         }
         if (self::isUnresolved($node)) {
             $this->references[] = [$node, $view];

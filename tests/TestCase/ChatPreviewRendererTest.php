@@ -406,6 +406,8 @@ final class ChatPreviewRendererTest extends TestCase
             'heading reference in a snippet' => ["= Hello\n\n" . '{$a}: [l][Hello]' . "\n\n" . '{{ $a }}', '<#hello|l>', '<a href="#hello"'],
             'own id of a heading' => ["{#Own}\n= Hello\n\n" . '{$a}: [l][Hello]' . "\n\n" . '{{ $a }}', '<#Own|l>', '<a href="#Own"'],
             'link reference in a snippet' => ['{$a}: [l][r]' . "\n\n" . '{{ $a }}' . "\n\n[r]: /r", '</r|l>', '<a href="/r"'],
+            'definition of a fragment' => ["= Hello\n\n" . '{$a}: [l][r]' . "\n\n" . '{{ $a }}' . "\n\n[r]: #Hello", '<#Hello|l>', '<a href="#Hello"'],
+            'definition of another fragment' => ["{#x}\n= Hello\n\n= X\n\n" . '{$a}: [l][r]' . "\n\n" . '{{ $a }}' . "\n\n[r]: #X", '<#X|l>', '<a href="#X"'],
             'image reference in a snippet' => ['{$a}: ![l][r]' . "\n\n" . '{{ $a }}' . "\n\n[r]: /r", 'l (/r)', 'l (/r)'],
             'caption number' => [$captions, 'Figure 2: two', 'Figure 2: two'],
             'caption number beside an unresolved reference' => [$captions . "\n\n[x][nope]", 'Figure 2: two', 'Figure 2: two'],
@@ -420,5 +422,14 @@ final class ChatPreviewRendererTest extends TestCase
 
         self::assertStringContainsString($message, (new ChatRenderer($flavor))->render($document));
         self::assertStringContainsString($preview, (new ChatPreviewRenderer($flavor))->render($document));
+    }
+
+    public function testPreviewHasNoLinkToAHeadingWithoutAnId(): void
+    {
+        $document = Carve::parse("= Hello\n\n" . '{$a}: [l][Hello]' . "\n\n" . '{{ $a }}', new Options(headingIds: HeadingIds::Off));
+        $flavor = (new FlavorRegistry())->get('slack');
+
+        self::assertSame("*Hello*\n\nl\n", (new ChatRenderer($flavor))->render($document));
+        self::assertSame('<p><strong>Hello</strong></p><p>l</p>', (new ChatPreviewRenderer($flavor))->render($document));
     }
 }
