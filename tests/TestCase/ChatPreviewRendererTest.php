@@ -10,6 +10,7 @@ use MarkupCarve\Carve\Extension\Tabs;
 use MarkupCarve\Carve\Include\IncludeRequest;
 use MarkupCarve\Carve\Include\IncludeResponse;
 use MarkupCarve\Carve\Node;
+use MarkupCarve\Carve\Option\HeadingIds;
 use MarkupCarve\Carve\Option\Includes;
 use MarkupCarve\Carve\Options;
 use MarkupCarve\Chat\ChatFlavor;
@@ -371,5 +372,64 @@ final class ChatPreviewRendererTest extends TestCase
 
         self::assertSame($before, count($document->children ?? []));
         self::assertNotSame('', (new ChatPreviewRenderer((new FlavorRegistry())->get('slack')))->render($document));
+    }
+
+    public function testPreviewOfSnippetsAndIncludesLeavesTheDocumentAlone(): void
+    {
+        $source = "{{ a.crv }}\n\n" . '- {{ $v }} [l][r]' . "\n\n" . '{{ $none }}' . "\n\n[r]: https://b.example";
+        $included = '{$v}: *1* [l][r]' . "\n\n[r]: https://a.example";
+        $document = Carve::parse($source, new Options(includes: new Includes(
+            static fn (IncludeRequest $request): IncludeResponse => new IncludeResponse(text: $included, id: $request->path),
+        )));
+        $message = new ChatRenderer((new FlavorRegistry())->get('slack'));
+        $before = $message->render($document);
+        $preview = new ChatPreviewRenderer((new FlavorRegistry())->get('slack'));
+        $link = static fn (string $host): string => '<a href="https://' . $host . '.example" rel="nofollow noopener" target="_blank">l</a>';
+        $expected = '<div>- <strong>1</strong> ' . $link('a') . ' ' . $link('b') . '</div><p>{{ $none }}</p>';
+
+        foreach (['first', 'cached'] as $render) {
+            self::assertSame($expected, $preview->render($document), $render);
+        }
+        self::assertSame($before, $message->render($document));
+    }
+
+    /**
+     * @return array<string, array{string, string, string}>
+     */
+    public static function snippetDocuments(): array
+    {
+        $captions = '{$n}: A' . "\n\n![a](/a)\n" . '^ Figure {{ $n }} #: one' . "\n\n![b](/b)\n^ Figure #: two";
+
+        return [
+            'address beside a snippet' => ["= Hello\n\nSee [this][Hello].\n\n" . '{{ $none }}', '<#hello|this>', '<a href="#hello"'],
+            'address beside an unresolved reference' => ["= Hello\n\n[t][Hello] [x][nope]\n\n" . '{{ $none }}', '<#hello|t>', '<a href="#hello"'],
+            'heading reference in a snippet' => ["= Hello\n\n" . '{$a}: [l][Hello]' . "\n\n" . '{{ $a }}', '<#hello|l>', '<a href="#hello"'],
+            'own id of a heading' => ["{#Own}\n= Hello\n\n" . '{$a}: [l][Hello]' . "\n\n" . '{{ $a }}', '<#Own|l>', '<a href="#Own"'],
+            'link reference in a snippet' => ['{$a}: [l][r]' . "\n\n" . '{{ $a }}' . "\n\n[r]: /r", '</r|l>', '<a href="/r"'],
+            'definition of a fragment' => ["= Hello\n\n" . '{$a}: [l][r]' . "\n\n" . '{{ $a }}' . "\n\n[r]: #Hello", '<#Hello|l>', '<a href="#Hello"'],
+            'definition of another fragment' => ["{#x}\n= Hello\n\n= X\n\n" . '{$a}: [l][r]' . "\n\n" . '{{ $a }}' . "\n\n[r]: #X", '<#X|l>', '<a href="#X"'],
+            'image reference in a snippet' => ['{$a}: ![l][r]' . "\n\n" . '{{ $a }}' . "\n\n[r]: /r", 'l (/r)', 'l (/r)'],
+            'caption number' => [$captions, 'Figure 2: two', 'Figure 2: two'],
+            'caption number beside an unresolved reference' => [$captions . "\n\n[x][nope]", 'Figure 2: two', 'Figure 2: two'],
+        ];
+    }
+
+    #[DataProvider('snippetDocuments')]
+    public function testPreviewOfSnippetsShowsTheAddressesAndNumbersOfTheMessage(string $source, string $message, string $preview): void
+    {
+        $document = Carve::parse($source, new Options(headingIds: HeadingIds::Lower));
+        $flavor = (new FlavorRegistry())->get('slack');
+
+        self::assertStringContainsString($message, (new ChatRenderer($flavor))->render($document));
+        self::assertStringContainsString($preview, (new ChatPreviewRenderer($flavor))->render($document));
+    }
+
+    public function testPreviewHasNoLinkToAHeadingWithoutAnId(): void
+    {
+        $document = Carve::parse("= Hello\n\n" . '{$a}: [l][Hello]' . "\n\n" . '{{ $a }}', new Options(headingIds: HeadingIds::Off));
+        $flavor = (new FlavorRegistry())->get('slack');
+
+        self::assertSame("*Hello*\n\nl\n", (new ChatRenderer($flavor))->render($document));
+        self::assertSame('<p><strong>Hello</strong></p><p>l</p>', (new ChatPreviewRenderer($flavor))->render($document));
     }
 }
