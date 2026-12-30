@@ -13,7 +13,6 @@ use MarkupCarve\Carve\Json\TypedSources;
 use MarkupCarve\Carve\Node;
 use MarkupCarve\Carve\Resolve\Walk;
 use MarkupCarve\Carve\Snippet\Expander as SnippetExpander;
-use ReflectionMethod;
 
 /**
  * The tree of a preview: a copy of the document with its snippets expanded.
@@ -53,26 +52,13 @@ final class PreviewTree
     public static function of(Document $document): Node
     {
         $tree = Extensions::copy(TypedSources::internal($document));
-        self::expandSnippets($tree);
+        SnippetExpander::expand($tree, false, (new EngineOptions())->semanticKeys);
         if (self::hasUnresolvedReference($tree)) {
             // The view numbers captions and headings again, so only the missing addresses come from it.
             (new self())->resolve($tree, Engine::renderView(TypedSources::input($document)));
         }
 
         return $tree;
-    }
-
-    /**
-     * From Carve PHP 0.2.4 the snippet pass requires the semantic span keys of the render.
-     */
-    private static function expandSnippets(Node $tree): void
-    {
-        $expand = new ReflectionMethod(SnippetExpander::class, 'expand');
-        $arguments = [$tree, false];
-        if ($expand->getNumberOfRequiredParameters() > 2) {
-            $arguments[] = (new EngineOptions())->semanticKeys;
-        }
-        $expand->invokeArgs(null, $arguments);
     }
 
     private static function hasUnresolvedReference(Node $node): bool

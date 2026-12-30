@@ -22,6 +22,7 @@ All notable changes to this project are documented in this file.
 
 ### Improvements
 
+- Require Carve PHP 0.2.4 (#67).
 - Messages and previews with many style ranges, for Signal and Telegram entities, take linear instead of quadratic time (#63).
 - Table columns are padded by display width, so accented and wide characters stay aligned (#57).
 
