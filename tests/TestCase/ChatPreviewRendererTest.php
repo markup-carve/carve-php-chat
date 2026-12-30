@@ -372,4 +372,22 @@ final class ChatPreviewRendererTest extends TestCase
         self::assertSame($before, count($document->children ?? []));
         self::assertNotSame('', (new ChatPreviewRenderer((new FlavorRegistry())->get('slack')))->render($document));
     }
+
+    public function testPreviewOfSnippetsAndIncludesLeavesTheDocumentAlone(): void
+    {
+        $source = "{{ a.crv }}\n\n" . '- {{ $v }} [l][r]' . "\n\n" . '{{ $none }}' . "\n\n[r]: https://b.example";
+        $included = '{$v}: *1* [l][r]' . "\n\n[r]: https://a.example";
+        $document = Carve::parse($source, new Options(includes: new Includes(
+            static fn (IncludeRequest $request): IncludeResponse => new IncludeResponse(text: $included, id: $request->path),
+        )));
+        $tree = Carve::encodeTree($document);
+        $preview = new ChatPreviewRenderer((new FlavorRegistry())->get('slack'));
+        $link = static fn (string $host): string => '<a href="https://' . $host . '.example" rel="nofollow noopener" target="_blank">l</a>';
+        $expected = '<div>- <strong>1</strong> ' . $link('a') . ' ' . $link('b') . '</div><p>{{ $none }}</p>';
+
+        foreach (['first', 'cached'] as $render) {
+            self::assertSame($expected, $preview->render($document), $render);
+        }
+        self::assertSame($tree, Carve::encodeTree($document));
+    }
 }

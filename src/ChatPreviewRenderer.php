@@ -8,13 +8,10 @@ use Closure;
 use MarkupCarve\Carve\Ast\Node\Document;
 use MarkupCarve\Carve\Carve;
 use MarkupCarve\Carve\Engine;
-use MarkupCarve\Carve\Extension\Extensions;
 use MarkupCarve\Carve\Json\TypedSources;
 use MarkupCarve\Carve\Json\TypedTree;
 use MarkupCarve\Carve\Node;
 use MarkupCarve\Carve\Resolve\TableGrid;
-use MarkupCarve\Carve\Resolve\Walk;
-use MarkupCarve\Carve\Snippet\Expander as SnippetExpander;
 use WeakMap;
 
 final class ChatPreviewRenderer
@@ -203,36 +200,12 @@ final class ChatPreviewRenderer
         }
     }
 
+    /**
+     * The engine's own view, because the snippet pass behind it is internal and changes between engine releases.
+     */
     private function expanded(Document $typed): Node
     {
-        if (isset($this->previewCache[$typed])) {
-            return $this->previewCache[$typed];
-        }
-        $internal = Extensions::copy(TypedSources::internal($typed));
-        SnippetExpander::expand($internal, false);
-        if ($this->hasUnresolvedReference($internal)) {
-            $internal = Engine::renderView(TypedSources::input($typed));
-        }
-
-        return $this->previewCache[$typed] = $internal;
-    }
-
-    private function hasUnresolvedReference(Node $node): bool
-    {
-        if (
-            ($node->type === 'link' || $node->type === 'image')
-            && isset($node->f['refForm'])
-            && !isset($node->f[$node->type === 'image' ? 'src' : 'href'])
-        ) {
-            return true;
-        }
-        foreach (Walk::allKids($node) as $child) {
-            if ($this->hasUnresolvedReference($child)) {
-                return true;
-            }
-        }
-
-        return false;
+        return $this->previewCache[$typed] ??= Engine::renderView(TypedSources::input($typed));
     }
 
     private function renderFromRanges(ChatResult $result): string

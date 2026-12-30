@@ -246,15 +246,28 @@ final class StyleRangeTest extends TestCase
         ];
         foreach ($renders as $name => $render) {
             $times = [];
-            foreach (OffsetUnit::cases() as $unit) {
-                $flavor = $this->signalWithUnit($unit);
-                $start = hrtime(true);
-                $render($flavor);
-                $times[$unit->value] = hrtime(true) - $start;
+            for ($round = 0; $round < 3; $round++) {
+                foreach (OffsetUnit::cases() as $unit) {
+                    $flavor = $this->signalWithUnit($unit);
+                    $start = $this->cpuTime();
+                    $render($flavor);
+                    $times[$unit->value] = min($times[$unit->value] ?? PHP_INT_MAX, $this->cpuTime() - $start);
+                }
             }
 
             self::assertLessThan(5 * $times['utf8'], $times['utf16'], $name);
             self::assertLessThan(5 * $times['utf8'], $times['codepoints'], $name);
         }
+    }
+
+    /**
+     * User CPU time in microseconds, which other processes do not add to as they do to wall-clock time.
+     */
+    private function cpuTime(): int
+    {
+        $usage = getrusage();
+        self::assertIsArray($usage);
+
+        return $usage['ru_utime.tv_sec'] * 1_000_000 + $usage['ru_utime.tv_usec'];
     }
 }
