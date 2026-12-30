@@ -7,16 +7,10 @@ namespace MarkupCarve\Chat;
 use Closure;
 use MarkupCarve\Carve\Ast\Node\Document;
 use MarkupCarve\Carve\Carve;
-use MarkupCarve\Carve\Engine;
-use MarkupCarve\Carve\EngineOptions;
-use MarkupCarve\Carve\Extension\Extensions;
 use MarkupCarve\Carve\Json\TypedSources;
 use MarkupCarve\Carve\Json\TypedTree;
 use MarkupCarve\Carve\Node;
 use MarkupCarve\Carve\Resolve\TableGrid;
-use MarkupCarve\Carve\Resolve\Walk;
-use MarkupCarve\Carve\Snippet\Expander as SnippetExpander;
-use ReflectionMethod;
 use WeakMap;
 
 final class ChatPreviewRenderer
@@ -129,7 +123,7 @@ final class ChatPreviewRenderer
         $origin = TypedSources::origin($typed);
         $internal = $origin?->snippets === false
             ? TypedSources::internal($typed)
-            : $this->expanded($typed);
+            : $this->previewCache[$typed] ??= PreviewTree::of($typed);
 
         return $this->renderTree($internal);
     }
@@ -203,50 +197,6 @@ final class ChatPreviewRenderer
         } finally {
             $this->scope = $outerScope;
         }
-    }
-
-    private function expanded(Document $typed): Node
-    {
-        if (isset($this->previewCache[$typed])) {
-            return $this->previewCache[$typed];
-        }
-        $internal = Extensions::copy(TypedSources::internal($typed));
-        $this->expandSnippets($internal);
-        if ($this->hasUnresolvedReference($internal)) {
-            $internal = Engine::renderView(TypedSources::input($typed));
-        }
-
-        return $this->previewCache[$typed] = $internal;
-    }
-
-    /**
-     * From Carve PHP 0.2.4 the snippet pass requires the semantic span keys of the render.
-     */
-    private function expandSnippets(Node $tree): void
-    {
-        $arguments = [$tree, false];
-        if ((new ReflectionMethod(SnippetExpander::class, 'expand'))->getNumberOfRequiredParameters() > 2) {
-            $arguments[] = (new EngineOptions())->semanticKeys;
-        }
-        SnippetExpander::expand(...$arguments);
-    }
-
-    private function hasUnresolvedReference(Node $node): bool
-    {
-        if (
-            ($node->type === 'link' || $node->type === 'image')
-            && isset($node->f['refForm'])
-            && !isset($node->f[$node->type === 'image' ? 'src' : 'href'])
-        ) {
-            return true;
-        }
-        foreach (Walk::allKids($node) as $child) {
-            if ($this->hasUnresolvedReference($child)) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private function renderFromRanges(ChatResult $result): string

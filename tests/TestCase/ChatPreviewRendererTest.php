@@ -381,7 +381,8 @@ final class ChatPreviewRendererTest extends TestCase
         $document = Carve::parse($source, new Options(includes: new Includes(
             static fn (IncludeRequest $request): IncludeResponse => new IncludeResponse(text: $included, id: $request->path),
         )));
-        $tree = Carve::encodeTree($document);
+        $message = new ChatRenderer((new FlavorRegistry())->get('slack'));
+        $before = $message->render($document);
         $preview = new ChatPreviewRenderer((new FlavorRegistry())->get('slack'));
         $link = static fn (string $host): string => '<a href="https://' . $host . '.example" rel="nofollow noopener" target="_blank">l</a>';
         $expected = '<div>- <strong>1</strong> ' . $link('a') . ' ' . $link('b') . '</div><p>{{ $none }}</p>';
@@ -389,24 +390,35 @@ final class ChatPreviewRendererTest extends TestCase
         foreach (['first', 'cached'] as $render) {
             self::assertSame($expected, $preview->render($document), $render);
         }
-        self::assertSame($tree, Carve::encodeTree($document));
+        self::assertSame($before, $message->render($document));
     }
 
-    public function testPreviewKeepsTheResolvedAddressBesideASnippet(): void
+    /**
+     * @return array<string, array{string, string, string}>
+     */
+    public static function snippetDocuments(): array
     {
-        $document = Carve::parse("= Hello\n\nSee [this][Hello].\n\n" . '{{ $missing }}', new Options(headingIds: HeadingIds::Lower));
-        $flavor = (new FlavorRegistry())->get('slack');
+        $captions = '{$n}: A' . "\n\n![a](/a)\n" . '^ Figure {{ $n }} #: one' . "\n\n![b](/b)\n^ Figure #: two";
 
-        self::assertStringContainsString('<#hello|this>', (new ChatRenderer($flavor))->render($document));
-        self::assertStringContainsString('<a href="#hello"', (new ChatPreviewRenderer($flavor))->render($document));
+        return [
+            'address beside a snippet' => ["= Hello\n\nSee [this][Hello].\n\n" . '{{ $none }}', '<#hello|this>', '<a href="#hello"'],
+            'address beside an unresolved reference' => ["= Hello\n\n[t][Hello] [x][nope]\n\n" . '{{ $none }}', '<#hello|t>', '<a href="#hello"'],
+            'heading reference in a snippet' => ["= Hello\n\n" . '{$a}: [l][Hello]' . "\n\n" . '{{ $a }}', '<#hello|l>', '<a href="#hello"'],
+            'own id of a heading' => ["{#Own}\n= Hello\n\n" . '{$a}: [l][Hello]' . "\n\n" . '{{ $a }}', '<#Own|l>', '<a href="#Own"'],
+            'link reference in a snippet' => ['{$a}: [l][r]' . "\n\n" . '{{ $a }}' . "\n\n[r]: /r", '</r|l>', '<a href="/r"'],
+            'image reference in a snippet' => ['{$a}: ![l][r]' . "\n\n" . '{{ $a }}' . "\n\n[r]: /r", 'l (/r)', 'l (/r)'],
+            'caption number' => [$captions, 'Figure 2: two', 'Figure 2: two'],
+            'caption number beside an unresolved reference' => [$captions . "\n\n[x][nope]", 'Figure 2: two', 'Figure 2: two'],
+        ];
     }
 
-    public function testPreviewKeepsTheCaptionNumbersOfTheMessage(): void
+    #[DataProvider('snippetDocuments')]
+    public function testPreviewOfSnippetsShowsTheAddressesAndNumbersOfTheMessage(string $source, string $message, string $preview): void
     {
-        $document = Carve::parse('{$name}: A' . "\n\n![a](/a)\n" . '^ Figure {{ $name }} #: first' . "\n\n![b](/b)\n^ Figure #: second");
+        $document = Carve::parse($source, new Options(headingIds: HeadingIds::Lower));
         $flavor = (new FlavorRegistry())->get('slack');
 
-        self::assertStringContainsString('Figure 2: second', (new ChatRenderer($flavor))->render($document));
-        self::assertStringContainsString('Figure 2: second', (new ChatPreviewRenderer($flavor))->render($document));
+        self::assertStringContainsString($message, (new ChatRenderer($flavor))->render($document));
+        self::assertStringContainsString($preview, (new ChatPreviewRenderer($flavor))->render($document));
     }
 }
