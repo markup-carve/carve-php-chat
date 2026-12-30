@@ -10,6 +10,7 @@ use MarkupCarve\Carve\Extension\Tabs;
 use MarkupCarve\Carve\Include\IncludeRequest;
 use MarkupCarve\Carve\Include\IncludeResponse;
 use MarkupCarve\Carve\Node;
+use MarkupCarve\Carve\Option\HeadingIds;
 use MarkupCarve\Carve\Option\Includes;
 use MarkupCarve\Carve\Options;
 use MarkupCarve\Chat\ChatFlavor;
@@ -389,5 +390,23 @@ final class ChatPreviewRendererTest extends TestCase
             self::assertSame($expected, $preview->render($document), $render);
         }
         self::assertSame($tree, Carve::encodeTree($document));
+    }
+
+    public function testPreviewKeepsTheResolvedAddressBesideASnippet(): void
+    {
+        $document = Carve::parse("= Hello\n\nSee [this][Hello].\n\n" . '{{ $missing }}', new Options(headingIds: HeadingIds::Lower));
+        $flavor = (new FlavorRegistry())->get('slack');
+
+        self::assertStringContainsString('<#hello|this>', (new ChatRenderer($flavor))->render($document));
+        self::assertStringContainsString('<a href="#hello"', (new ChatPreviewRenderer($flavor))->render($document));
+    }
+
+    public function testPreviewKeepsTheCaptionNumbersOfTheMessage(): void
+    {
+        $document = Carve::parse('{$name}: A' . "\n\n![a](/a)\n" . '^ Figure {{ $name }} #: first' . "\n\n![b](/b)\n^ Figure #: second");
+        $flavor = (new FlavorRegistry())->get('slack');
+
+        self::assertStringContainsString('Figure 2: second', (new ChatRenderer($flavor))->render($document));
+        self::assertStringContainsString('Figure 2: second', (new ChatPreviewRenderer($flavor))->render($document));
     }
 }
