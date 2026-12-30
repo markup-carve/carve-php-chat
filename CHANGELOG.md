@@ -4,9 +4,27 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+## 0.2.2 - 2026-12-30
+
 ### Fixes
 
-- Keep brackets inside inline code unescaped in `discord-bot` link labels, where the added backslashes were visible.
+- Previews of documents with snippets or includes work with Carve PHP 0.2.4, where they threw an `ArgumentCountError`. Their links and caption numbers equal those of the message, also beside an unresolved reference (#66).
+- Footnote markers point at the right note. Notes are numbered by first use, inline notes get their own marker, equal keys in two included files stay apart, and a definition that nothing references is left out (#56).
+- Autolinks, math, abbreviations and ruby text no longer vanish from messages. Table cells keep mentions, tags, symbols and image descriptions, and `#topic` is sent as a tag instead of `@topic` (#57).
+- An include that was not expanded stays in the message as its directive and is reported as an `include` loss (#57).
+- Captions of images, tables, code blocks and quotes appear below their block, and `Figure #` gets its number (#58).
+- Code blocks and line blocks keep their blank lines, definition lists keep their lines, and nested lists are indented once per level. Telegram HTML no longer shows the language name as the first word of the code (#58).
+- An unsupported inline extension is reported as a loss and follows its fallback, `support: none` works on links, and a child flavor takes the entries of a replaced parent (#59).
+- A single block renders in every flavor instead of throwing a `CarveTreeError`, and the `carve` fallback writes underline and strike as `{_text_}` and `{~text~}` (#59).
+- Previews show the titles of admonitions and divs, tab labels and panels, and footnote numbers, as the message does. They follow the `drop` and `appendix` fallbacks of a flavor (#63).
+- The message length is counted in UTF-16 code units, or in the unit that the flavor names in `offsets`, instead of bytes. Text with letters outside ASCII is no longer reported as too long when it fits (#63).
+- `discord-bot` link labels no longer show extra backslashes, neither in names such as `snake_case` (#63) nor before brackets inside inline code (#64).
+
+### Improvements
+
+- Require Carve PHP 0.2.4 (#67).
+- Messages and previews with many style ranges, for Signal and Telegram entities, take linear instead of quadratic time (#63).
+- Table columns are padded by display width, so accented and wide characters stay aligned (#57).
 
 ## 0.2.1 - 2026-12-12
 
