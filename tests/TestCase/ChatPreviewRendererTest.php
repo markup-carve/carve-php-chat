@@ -595,6 +595,36 @@ final class ChatPreviewRendererTest extends TestCase
         self::assertSame($html[1], $this->sameTargets($document));
     }
 
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function headingsWithoutSnippets(): array
+    {
+        $content = "= Acme\n\n[t][Acme]\n\n== B\n\n[t][B]";
+        $details = ":::: details \"S\"\n" . $content . "\n::::";
+
+        return [
+            'details' => [$details],
+            'details in a tab' => ["::::: tabs\n:::: tab \"One\"\n:" . str_replace("\n::::", "\n:::::", $details) . "\n::::\n:::::"],
+            'details in details' => ["::::: details \"T\"\n" . $details . "\n:::::"],
+            'tab' => [":::: tabs\n::: tab \"One\"\n" . $content . "\n:::\n::::"],
+            'include in details' => ["::: details \"S\"\n" . '{{ part.crv }}' . "\n:::"],
+        ];
+    }
+
+    #[DataProvider('headingsWithoutSnippets')]
+    public function testLinksInExtensionsWithoutSnippetsAreThoseOfTheHtml(string $container): void
+    {
+        $includes = new Includes(static fn (IncludeRequest $request): IncludeResponse => new IncludeResponse(text: "= Acme\n\n[t][Acme]", id: $request->path));
+        $options = new Options(headingIds: HeadingIds::Lower, extensions: [Details::bundle(), Tabs::bundle()], includes: $includes);
+        $document = Carve::parse($container . "\n\n= Acme\n\n[t][Acme]", $options);
+        preg_match_all('/<a href="([^"]*)">t/', Carve::render($document, $options), $html);
+
+        self::assertContains('#acme', $html[1]);
+        self::assertSame($html[1], $this->sameTargets($document));
+        self::assertSame($html[1], $this->sameTargets(Carve::decodeTree(Carve::encodeTree($document))));
+    }
+
     #[DataProvider('includesInExtensions')]
     public function testASnippetFromANestedIncludeResolvesInTheIncludingFile(string $container): void
     {

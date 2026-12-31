@@ -112,11 +112,6 @@ final class ReferenceAddresses
         return array_filter(array_intersect_key($reference->f, array_flip(self::FIELDS)), is_string(...));
     }
 
-    private static function isExtension(Node $node): bool
-    {
-        return $node->kind === NodeType::BlockExtension || $node->kind === NodeType::InlineExtension;
-    }
-
     /**
      * Whether an extension holds a reference without an address.
      */
@@ -125,7 +120,7 @@ final class ReferenceAddresses
         if ($isInExtension && self::isReference($node) && self::fields($node) === []) {
             return true;
         }
-        $isInExtension = $isInExtension || self::isExtension($node);
+        $isInExtension = $isInExtension || ExtensionViews::isExtension($node);
         foreach (Walk::allKids($node) as $kid) {
             if (self::lacksAddress($kid, $isInExtension)) {
                 return true;
@@ -151,7 +146,7 @@ final class ReferenceAddresses
     private function collect(Node $node, ProbeScope $probes, bool $isDefined, bool $isInExtension, int &$place): void
     {
         $isDefined = $isDefined || $node->kind === NodeType::SnippetDefinition;
-        $isInExtension = $isInExtension || self::isExtension($node);
+        $isInExtension = $isInExtension || ExtensionViews::isExtension($node);
         if ($node->kind === NodeType::Heading) {
             $this->headings[$place] = $node;
         } elseif (self::isOpen($node)) {
@@ -243,6 +238,9 @@ final class ReferenceAddresses
         $headings = [];
         $place = 0;
         $this->prepare($view, $options->parseIds, $headings, $place);
+        if ($options->parseIds) {
+            ExtensionViews::shareIds($view);
+        }
         if ($expands) {
             SnippetSkeleton::expand($view);
         }
