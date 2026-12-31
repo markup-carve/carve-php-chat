@@ -132,7 +132,7 @@ final readonly class ChatFlavor
             extends: $extends,
             nodes: $nodes,
             linkStyle: $style,
-            escaper: new Escaper($mechanism, is_string($escape['chars'] ?? null) ? $escape['chars'] : ''),
+            escaper: new Escaper($mechanism, is_string($escape['chars'] ?? null) ? $escape['chars'] : '', self::lineStart($escape)),
             messageLimit: $messageLimit,
             output: $output,
             offsetUnit: $offsetUnit,
@@ -148,6 +148,18 @@ final readonly class ChatFlavor
     public function label(): string
     {
         return $this->label;
+    }
+
+    /**
+     * @param array<string, mixed> $escape
+     *
+     * @return array<string>
+     */
+    private static function lineStart(array $escape): array
+    {
+        $markers = $escape['line_start'] ?? [];
+
+        return is_array($markers) ? array_values(array_filter($markers, static fn (mixed $marker): bool => is_string($marker) && $marker !== '')) : [];
     }
 
     public function extendsId(): ?string
@@ -250,6 +262,9 @@ final readonly class ChatFlavor
         // dislodge an inherited `template`, so the parent's markup leaked
         // through. Node entries are small and self-contained; state one fully.
         $merged['nodes'] = array_replace($parentNodes, $childNodes);
+        if (is_array($merged['escape'] ?? null) && isset($child['escape']['line_start'])) {
+            $merged['escape']['line_start'] = $child['escape']['line_start'];
+        }
 
         return $merged;
     }

@@ -6,6 +6,10 @@ namespace MarkupCarve\Chat\Test\TestCase;
 
 use MarkupCarve\Carve\Ast\Node\Document;
 use MarkupCarve\Carve\Carve;
+use MarkupCarve\Carve\Extension\ColorSwatch;
+use MarkupCarve\Carve\Extension\Details;
+use MarkupCarve\Carve\Extension\Glossary;
+use MarkupCarve\Carve\Extension\IndexTerms;
 use MarkupCarve\Carve\Extension\Tabs;
 use MarkupCarve\Carve\Include\IncludeRequest;
 use MarkupCarve\Carve\Include\IncludeResponse;
@@ -450,8 +454,8 @@ final class ChatRendererTest extends TestCase
             'backslash and brackets in code' => ['`a\\[0]`', '`a\\[0]`'],
             'brackets in marked code' => ['*`a[0]`* b\\]', '**`a[0]`** b\\]'],
             'brackets in code with a backtick' => ['``a`[0]``', '``a`[0]``'],
-            'bracket behind a merged fence' => ['`` `](https://e.com) ``', '```\\](https://e.com) ``'],
-            'bracket before a merged fence' => ['`` ]` ``', '`` \\]```'],
+            'bracket in code with a backtick at its start' => ['`` `](https://e.com) ``', '`` `](https://e.com) ``'],
+            'bracket in code with a backtick at its end' => ['`` ]` ``', '`` ]` ``'],
             'code spans that touch' => ['`a`{% c %}``x`]``', '`a```x`\\]``'],
             'code after an address in angle brackets' => ['<https://e.com/`>](https://m.com)`', '<https://e.com/`>\\](https://m.com)`'],
             'code after an email in angle brackets' => ['<a`@e.com>](https://m.com)`', '<a`@e.com>\\](https://m.com)`'],
@@ -920,5 +924,176 @@ final class ChatRendererTest extends TestCase
         $document = Carve::parse('{_under_}');
 
         self::assertSame("{_under_}\n", (new ChatRenderer((new FlavorRegistry())->get('slack')))->render($document));
+    }
+
+    /**
+     * @return array<string, array{string, string}>
+     */
+    public static function referencesToHeadingsWithSnippets(): array
+    {
+        return [
+            'text from a snippet' => [
+                '{$product}: Acme' . "\n\n" . '{$note}: read [the guide][Acme]' . "\n\n" . '= {{ $product }}' . "\n\n" . '{{ $note }} first',
+                "*Acme*\n\nread <#Acme|the guide> first\n",
+            ],
+            'id moved by an earlier snippet' => [
+                '{$v}: A-b' . "\n\n" . '{$n}: [t][A b]' . "\n\n" . '{{ $n }} [u][A b]' . "\n\n" . '= {{ $v }}' . "\n\n= A b",
+                "<#A-b-2|t> <#A-b-2|u>\n\n*A-b*\n\n*A b*\n",
+            ],
+            'text changed by a snippet' => [
+                '{$w}: B' . "\n\n" . '= A{{ $w }}' . "\n\n[u][A]",
+                "*AB*\n\nu\n",
+            ],
+        ];
+    }
+
+    #[DataProvider('referencesToHeadingsWithSnippets')]
+    public function testMessageLinksToTheHeadingIdsAfterTheSnippetExpansion(string $source, string $message): void
+    {
+        self::assertSame($message, (new ChatRenderer((new FlavorRegistry())->get('slack')))->render(Carve::parse($source)));
+    }
+
+    public function testHeadingIdsInSnippetLinksCountAgainstTheTextBudget(): void
+    {
+        $source = '{$v}: Acme' . "\n\n" . '{$n0}: [l][Acme]' . "\n\n";
+        for ($i = 1; $i <= 10; $i++) {
+            $use = '{{ $n' . ($i - 1) . ' }}';
+            $source .= '{$n' . $i . '}: ' . $use . ' ' . $use . "\n\n";
+        }
+        $source .= '{{ $n10 }}' . "\n\n{#" . str_repeat('x', 2000) . "}\n" . '= {{ $v }}';
+
+        self::assertLessThan(1_100_000, strlen((new ChatRenderer((new FlavorRegistry())->get('slack')))->render(Carve::parse($source))));
+    }
+
+    public function testRepeatedReferencesToALongHeadingIdTakeNoMemoryPerCopy(): void
+    {
+        $source = '{$n0}: [l][Acme]' . "\n\n";
+        for ($i = 1; $i <= 11; $i++) {
+            $use = '{{ $n' . ($i - 1) . ' }}';
+            $source .= '{$n' . $i . '}: ' . $use . ' ' . $use . "\n\n";
+        }
+        $source .= '{{ $n11 }}' . "\n\n{#" . str_repeat('x', 32000) . "}\n= Acme";
+        $document = Carve::parse($source);
+        $renderer = new ChatRenderer((new FlavorRegistry())->get('slack'));
+        $before = memory_get_usage();
+        memory_reset_peak_usage();
+        $renderer->render($document);
+
+        self::assertLessThan(12_000_000, memory_get_peak_usage() - $before);
+    }
+
+    public function testManyReferencesInASnippetShareTheirLongDestination(): void
+    {
+        $source = '{$v}: Acme' . "\n\n" . '{$n}: ' . str_repeat('[l][Acme] ', 1000) . "\n\n" . '{{ $n }}' . "\n\n{#" . str_repeat('x', 32000) . "}\n" . '= {{ $v }}';
+        $document = Carve::parse($source);
+        $renderer = new ChatRenderer((new FlavorRegistry())->get('slack'));
+        $before = memory_get_usage();
+        memory_reset_peak_usage();
+        $renderer->render($document);
+
+        self::assertLessThan(25_000_000, memory_get_peak_usage() - $before);
+    }
+
+    public function testAClaimedInlineExtensionWritesItsFallback(): void
+    {
+        $source = 'a :term[*x* y] b' . "\n\n" . 'a :color[#f00] b' . "\n\n" . 'a :index[xx] b' . "\n\n| :term[q] | r |";
+        $document = Carve::parse($source, new Options(extensions: [Glossary::bundle(), ColorSwatch::bundle(), IndexTerms::bundle()]));
+        $expected = [
+            'slack' => ["a *x* y b\n\na #f00 b\n\na  b\n\n```\nq  r\n```\n", '<p>a <strong>x</strong> y b</p><p>a #f00 b</p><p>a  b</p><pre><code>q  r</code></pre>'],
+            'telegram-html' => ["a <b>x</b> y b\n\na #f00 b\n\na  b\n\n<pre>\nq  r\n</pre>\n", '<p>a <strong>x</strong> y b</p><p>a #f00 b</p><p>a  b</p><pre><code>q  r</code></pre>'],
+            'discord' => ["a **x** y b\n\na #f00 b\n\na  b\n\n```\nq  r\n```\n", '<p>a <strong>x</strong> y b</p><p>a #f00 b</p><p>a  b</p><pre><code>q  r</code></pre>'],
+            'signal' => ["a x y b\n\na #f00 b\n\na  b\n\nq  r\n", "<div class=\"chat-plain\">a <strong>x</strong> y b\n\na #f00 b\n\na  b\n\nq  r\n</div>"],
+        ];
+        foreach ($expected as $id => [$message, $preview]) {
+            $flavor = (new FlavorRegistry())->get($id);
+
+            self::assertSame($message, (new ChatRenderer($flavor))->render($document), $id);
+            self::assertSame($preview, (new ChatPreviewRenderer($flavor))->render($document), $id);
+        }
+    }
+
+    public function testCodeWithABacktickAtItsEdgeStaysApartFromItsFence(): void
+    {
+        $document = Carve::parse('A `` `x` `` b `` x` `` c `` `x `` d ``x`y`` e');
+
+        foreach (['discord', 'discord-bot'] as $id) {
+            $message = (new ChatRenderer((new FlavorRegistry())->get($id)))->render($document);
+
+            self::assertSame("A `` `x` `` b `` x` `` c `` `x `` d ``x`y`` e\n", $message, $id);
+        }
+    }
+
+    public function testALinkLabelKeepsCodeWithABacktickAtItsEdge(): void
+    {
+        $message = (new ChatRenderer((new FlavorRegistry())->get('discord-bot')))->render(Carve::parse('[a `` [x]` `` [b]](https://e.com)'));
+
+        self::assertSame("[a `` [x]` `` \\[b\\]](https://e.com)\n", $message);
+    }
+
+    /**
+     * @return array<string, array{string, string}>
+     */
+    public static function blockMarkersInText(): array
+    {
+        return [
+            'heading' => ['\# x', '\# x'],
+            'deeper heading' => ['\## x', '\## x'],
+            'each character escaped' => ['\#\# x', '\## x'],
+            'too many signs' => ['\#### x', '#### x'],
+            'quote' => ['\> x', '\> x'],
+            'quote to the end' => ['\>\>\> x', '\>>> x'],
+            'inside a line' => ['a # x > y', 'a # x > y'],
+            'no space' => ['#tag and \>x', '#tag and >x'],
+            'second line' => ["a\n\\# x", "a\n\\# x"],
+            'own heading and quote' => ["= T\n\n> q", "# T\n\n> q"],
+            'in a quote' => ['> \# x', '> \# x'],
+            'in a list' => ["- \\# x\n- \\> y", "- \\# x\n- \\> y"],
+            'in bold text' => ['*\# x*', '**\# x**'],
+            'hyphen before another marker' => ["-\\> x\n\n-\\## x", "-> x\n\n-## x"],
+            'small text' => ['-# x', '-\# x'],
+            'code' => ['`# x`', '`# x`'],
+            'code block' => ["```\n# x\n> y\n```", "```\n# x\n> y\n```"],
+            'table' => ['| # x | y |', "```\n# x  y\n```"],
+            'title' => ["::: note \"# T\"\nx\n:::", "\\# T:\nx"],
+        ];
+    }
+
+    #[DataProvider('blockMarkersInText')]
+    public function testDiscordKeepsBlockMarkersOfTheTextAsText(string $source, string $message): void
+    {
+        foreach (['discord', 'discord-bot'] as $id) {
+            self::assertSame($message . "\n", (new ChatRenderer((new FlavorRegistry())->get($id)))->render(Carve::parse($source)), $id);
+        }
+    }
+
+    public function testAReferenceInAnIncludedSnippetInDetailsTakesNoMemoryPerCopy(): void
+    {
+        $part = '{$n}: ' . str_repeat('[l][Acme] ', 1000);
+        $includes = new Includes(static fn (IncludeRequest $request): IncludeResponse => new IncludeResponse(text: $part, id: $request->path));
+        $source = "::: details \"S\"\n" . '{{ part.crv }}' . "\n:::\n\n" . '{$v}: Acme' . "\n\n" . '{{ $n }}' . "\n\n{#" . str_repeat('x', 32000) . "}\n" . '= {{ $v }}';
+        $document = Carve::parse($source, new Options(extensions: [Details::bundle()], includes: $includes));
+        $renderer = new ChatRenderer((new FlavorRegistry())->get('slack'));
+        $before = memory_get_usage();
+        memory_reset_peak_usage();
+        $renderer->render($document);
+
+        self::assertLessThan(25_000_000, memory_get_peak_usage() - $before);
+    }
+
+    public function testAChildFlavorReplacesTheLineStartMarkers(): void
+    {
+        $parent = (new FlavorRegistry())->get('discord');
+        foreach ([[[], "# x\n\n> y\n"], [['#'], "\\# x\n\n> y\n"]] as [$markers, $message]) {
+            $flavor = ChatFlavor::fromArray(['id' => 'child', 'label' => 'Child', 'escape' => ['line_start' => $markers]], $parent);
+
+            self::assertSame($message, (new ChatRenderer($flavor))->render(Carve::parse('\# x' . "\n\n" . '\> y')));
+        }
+    }
+
+    public function testABlockMarkerFromASnippetStaysText(): void
+    {
+        $message = (new ChatRenderer((new FlavorRegistry())->get('discord')))->render(Carve::parse('{$v}: \# x' . "\n\n" . '{{ $v }}' . "\n\n" . 'a {{ $v }}'));
+
+        self::assertSame("\\# x\n\na # x\n", $message);
     }
 }

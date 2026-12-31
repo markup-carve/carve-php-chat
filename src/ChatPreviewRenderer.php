@@ -8,7 +8,6 @@ use Closure;
 use MarkupCarve\Carve\Ast\Node\Document;
 use MarkupCarve\Carve\Carve;
 use MarkupCarve\Carve\Json\TypedSources;
-use MarkupCarve\Carve\Json\TypedTree;
 use MarkupCarve\Carve\Node;
 use MarkupCarve\Carve\Resolve\TableGrid;
 use WeakMap;
@@ -117,15 +116,12 @@ final class ChatPreviewRenderer
             return $this->renderTree($document);
         }
 
-        $typed = $document instanceof Document ? $document : TypedTree::fromInternal($document, null);
+        $typed = $document instanceof Document ? $document : ReferenceAddresses::typed($document);
         $this->xrefLabels = $this->xrefCache[$typed] ?? new XrefLabels($typed);
         $this->xrefCache[$typed] = $this->xrefLabels;
-        $origin = TypedSources::origin($typed);
-        $internal = $origin?->snippets === false
-            ? TypedSources::internal($typed)
-            : $this->previewCache[$typed] ??= PreviewTree::of($typed);
+        $this->previewCache[$typed] ??= ReferenceAddresses::expandedTree($typed, TypedSources::internal($typed));
 
-        return $this->renderTree($internal);
+        return $this->renderTree($this->previewCache[$typed]);
     }
 
     private function renderTree(Node $root): string
@@ -305,7 +301,7 @@ final class ChatPreviewRenderer
     private function children(Node $node): string
     {
         $out = '';
-        $children = $node->children ?? [];
+        $children = LeafText::children($node);
         foreach ($children as $index => $child) {
             if ($child->type === 'soft_break' && ($children[$index + 1]->type ?? '') === 'comment') {
                 continue;
@@ -664,7 +660,7 @@ final class ChatPreviewRenderer
             'cell_wrap', 'soft_break', 'hard_break' => ' ',
             'ruby' => LeafText::ruby($node, $this->plainNodes(...)),
             'footnote_ref', 'inline_footnote' => $this->noteMarker($node) ?? $this->plainNodes($node->children ?? []),
-            default => LeafText::of($node) ?? $this->plainNodes($node->children ?? []),
+            default => LeafText::of($node) ?? $this->plainNodes(LeafText::children($node)),
         };
     }
 

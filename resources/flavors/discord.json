@@ -11,7 +11,8 @@
   },
   "escape": {
     "mechanism": "backslash",
-    "chars": "*_~`|"
+    "chars": "*_~`|",
+    "line_start": ["#", "##", "###", ">", ">>>"]
   },
   "nodes": {
     "paragraph": {

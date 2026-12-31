@@ -121,6 +121,11 @@ final class ChatRenderer implements OutputWriter
      */
     private array $headings = [];
 
+    /**
+     * The addresses of the references after the snippets are expanded; null where the parse resolved them for good, and for a fragment.
+     */
+    private ?ReferenceAddresses $addresses = null;
+
     private XrefLabels $xrefLabels;
 
     /**
@@ -172,11 +177,12 @@ final class ChatRenderer implements OutputWriter
         $typedDocument = match (true) {
             $document instanceof Document => $document,
             $fragment => Carve::parse(''),
-            default => TypedTree::fromInternal($document, null),
+            default => ReferenceAddresses::typed($document),
         };
         $document = $document instanceof Document ? TypedSources::internal($document) : $document;
         $this->xrefLabels = $this->xrefCache[$typedDocument] ?? new XrefLabels($typedDocument);
         $this->xrefCache[$typedDocument] = $this->xrefLabels;
+        $this->addresses = $fragment ? null : ReferenceAddresses::of($typedDocument, $document);
         $this->losses = [];
         $this->footnotes = new Footnotes($this->flavor);
         $this->styleNames = $this->styleData = [];
@@ -202,11 +208,12 @@ final class ChatRenderer implements OutputWriter
             }
             $lines[] = '[' . $number . '] ' . trim($this->children($note));
         }
+        $this->addresses = null;
         if ($lines !== []) {
             $text = rtrim($text) . "\n\n" . implode("\n", $lines);
         }
         $text = preg_replace('/\n{3,}/', "\n\n", $text) ?? $text;
-        $text = str_replace(self::BLANK_LINE, '', trim($text)) . "\n";
+        $text = $this->flavor->escaper()->finishLines(str_replace(self::BLANK_LINE, '', trim($text)) . "\n");
         $ranges = [];
         if ($this->rangeMode) {
             [$text, $ranges] = $this->extractRanges($text);
@@ -505,16 +512,17 @@ final class ChatRenderer implements OutputWriter
             if (!$node instanceof Node) {
                 continue;
             }
-            $inner = $node->children ?? [];
+            $inner = LeafText::children($node);
             foreach (['pairs', 'base', 'annotation'] as $slot) {
                 $inner = [...$inner, ...(is_array($node->f[$slot] ?? null) ? $node->f[$slot] : [])];
             }
             [$innerCount, $innerBytes] = $this->measure($inner, $scope);
             $count += 1 + $innerCount;
             $bytes += $innerBytes;
-            $reference = $this->reference($node, $scope);
+            $fields = $this->addressedFields($node);
+            $reference = $this->addresses?->address($node) === null ? $this->reference($node, $scope) : null;
             foreach (self::WRITTEN_FIELDS as $field) {
-                $own = $node->f[$field] ?? null;
+                $own = $fields[$field] ?? null;
                 $taken = $reference?->f[$field] ?? null;
                 $bytes += (is_string($own) ? strlen($own) : 0) + (is_string($taken) ? strlen($taken) : 0);
             }
@@ -547,13 +555,26 @@ final class ChatRenderer implements OutputWriter
     }
 
     /**
+     * The fields of a node with the address it has after the snippets are expanded.
+     *
+     * @return array<string, mixed>
+     */
+    private function addressedFields(Node $node): array
+    {
+        $address = $this->addresses?->address($node);
+
+        return $address === null ? $node->f : $address + array_diff_key($node->f, ['href' => true]);
+    }
+
+    /**
      * A field of a link or image; inside a snippet copy, which the parse left unresolved, from its definition.
      */
     private function linkField(Node $node, string $field): string
     {
+        $fields = $this->addressedFields($node);
         // A resolved reference carries the title of its definition as `tooltip`.
-        $value = $node->f[$field] ?? ($field === 'title' ? $node->f['tooltip'] ?? null : null);
-        if ($value === null && $this->activeSnippets !== []) {
+        $value = $fields[$field] ?? ($field === 'title' ? $fields['tooltip'] ?? null : null);
+        if ($value === null && $this->activeSnippets !== [] && $this->addresses?->address($node) === null) {
             $reference = $this->reference($node, $this->scope);
             $value = $reference?->f[match ($field) {
                 'src' => 'href',
@@ -668,6 +689,10 @@ final class ChatRenderer implements OutputWriter
         $close = (string)($config['close'] ?? $open);
         if ($open !== '' && str_contains($content, $open)) {
             $open = $close = str_repeat($open[0], max(strlen($open), $this->longestRun($content, $open[0]) + 1));
+            if ($open[0] === '`') {
+                // A reader removes one space between the fence and a backtick, also before further spaces.
+                $content = (str_starts_with(ltrim($content, ' '), '`') ? ' ' : '') . $content . (str_ends_with(rtrim($content, ' '), '`') ? ' ' : '');
+            }
         }
 
         return $open . $content . $close;
@@ -675,6 +700,7 @@ final class ChatRenderer implements OutputWriter
 
     private function fence(string $content, string $language = ''): string
     {
+        $content = $this->flavor->escaper()->dropLineMarks($content);
         if ($this->rangeMode && $this->flavor->styleFor('code_block') !== null) {
             return $this->markStyled('code_block', $content, $language === '' ? [] : ['language' => $language]) . "\n\n";
         }
@@ -964,7 +990,7 @@ final class ChatRenderer implements OutputWriter
             return $leaf;
         }
         $out = '';
-        foreach ($node->children ?? [] as $child) {
+        foreach (LeafText::children($node) as $child) {
             $out .= $this->plain($child);
         }
 
@@ -989,7 +1015,7 @@ final class ChatRenderer implements OutputWriter
     private function children(Node $node): string
     {
         $out = '';
-        $children = $node->children ?? [];
+        $children = LeafText::children($node);
         foreach ($children as $index => $child) {
             if ($child->type === 'soft_break' && ($children[$index + 1]->type ?? '') === 'comment') {
                 continue;
@@ -1085,7 +1111,9 @@ final class ChatRenderer implements OutputWriter
         // A flavor may list the backslash among its own characters.
         $doubles = $this->flavor->escaper()->escape('\\') !== '\\';
 
-        return $this->flavor->escaper()->escape($doubles ? $content : $this->escapeLabelBackslashes($content));
+        $escaped = $this->flavor->escaper()->escape($doubles ? $content : $this->escapeLabelBackslashes($content));
+
+        return $this->flavor->escaper()->markLineStarts($escaped);
     }
 
     /**
