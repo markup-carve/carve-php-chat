@@ -577,6 +577,14 @@ final class ChatPreviewRendererTest extends TestCase
         self::assertSame($targets, $this->sameTargets(Carve::parse($source)));
     }
 
+    public function testAReferenceFollowsTheTextWhereHeadingsShareAnId(): void
+    {
+        $source = '{$v}: Inc' . "\n\n" . '{$n}: [t][Acme]' . "\n\n{#x}\n= A\n\n{#x}\n" . '= Acme {{ $v }}';
+
+        self::assertSame(['#y', '#y'], $this->sameTargets(Carve::parse($source . "\n\n{#y}\n= Acme\n\n[t][Acme] " . '{{ $n }}')));
+        self::assertSame([], $this->sameTargets(Carve::parse($source . "\n\n" . '{{ $n }}')));
+    }
+
     public function testManyReferencesToALongHeadingWithASnippetAreLinear(): void
     {
         $time = static function (int $count): float {

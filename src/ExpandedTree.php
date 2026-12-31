@@ -49,9 +49,9 @@ final class ExpandedTree
     private array $originals = [];
 
     /**
-     * The first heading of each fragment before the expansion, by its place among the originals.
+     * The heading of each fragment before the expansion, by its place among the originals; null where headings share it.
      *
-     * @var array<string, int>
+     * @var array<string, int|null>
      */
     private array $headings = [];
 
@@ -247,7 +247,8 @@ final class ExpandedTree
             if ($id !== null) {
                 $this->fragments[$place] = '#' . $id;
                 $this->expandedHeadings['#' . $id] ??= $place;
-                $this->headings['#' . Resolver::idOf($this->originals[$place])] ??= $place;
+                $before = '#' . Resolver::idOf($this->originals[$place]);
+                $this->headings[$before] = array_key_exists($before, $this->headings) ? null : $place;
             }
         } elseif (self::isOpen($node)) {
             $this->references[] = [$node, $view];
@@ -322,7 +323,9 @@ final class ExpandedTree
         }
         $heading = $this->headings[$before] ?? null;
         if ($heading === null) {
-            return $href ?? $before;
+            $shared = array_key_exists($before, $this->headings);
+
+            return $href ?? ($defined && $shared ? null : $before);
         }
         $found = $href === null ? null : $this->expandedHeadings[$href] ?? null;
         if ($href === null && $this->usesSnippet[$heading]) {
