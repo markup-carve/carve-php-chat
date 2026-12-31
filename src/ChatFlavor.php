@@ -262,6 +262,9 @@ final readonly class ChatFlavor
         // dislodge an inherited `template`, so the parent's markup leaked
         // through. Node entries are small and self-contained; state one fully.
         $merged['nodes'] = array_replace($parentNodes, $childNodes);
+        if (is_array($merged['escape'] ?? null) && isset($child['escape']['line_start'])) {
+            $merged['escape']['line_start'] = $child['escape']['line_start'];
+        }
 
         return $merged;
     }

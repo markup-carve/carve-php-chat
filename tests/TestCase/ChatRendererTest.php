@@ -7,6 +7,7 @@ namespace MarkupCarve\Chat\Test\TestCase;
 use MarkupCarve\Carve\Ast\Node\Document;
 use MarkupCarve\Carve\Carve;
 use MarkupCarve\Carve\Extension\ColorSwatch;
+use MarkupCarve\Carve\Extension\Details;
 use MarkupCarve\Carve\Extension\Glossary;
 use MarkupCarve\Carve\Extension\IndexTerms;
 use MarkupCarve\Carve\Extension\Tabs;
@@ -1048,6 +1049,7 @@ final class ChatRendererTest extends TestCase
             'in a quote' => ['> \# x', '> \# x'],
             'in a list' => ["- \\# x\n- \\> y", "- \\# x\n- \\> y"],
             'in bold text' => ['*\# x*', '**\# x**'],
+            'hyphen before another marker' => ["-\\> x\n\n-\\## x", "-> x\n\n-## x"],
             'small text' => ['-# x', '-\# x'],
             'code' => ['`# x`', '`# x`'],
             'code block' => ["```\n# x\n> y\n```", "```\n# x\n> y\n```"],
@@ -1061,6 +1063,30 @@ final class ChatRendererTest extends TestCase
     {
         foreach (['discord', 'discord-bot'] as $id) {
             self::assertSame($message . "\n", (new ChatRenderer((new FlavorRegistry())->get($id)))->render(Carve::parse($source)), $id);
+        }
+    }
+
+    public function testAReferenceInAnIncludedSnippetInDetailsTakesNoMemoryPerCopy(): void
+    {
+        $part = '{$n}: ' . str_repeat('[l][Acme] ', 1000);
+        $includes = new Includes(static fn (IncludeRequest $request): IncludeResponse => new IncludeResponse(text: $part, id: $request->path));
+        $source = "::: details \"S\"\n" . '{{ part.crv }}' . "\n:::\n\n" . '{$v}: Acme' . "\n\n" . '{{ $n }}' . "\n\n{#" . str_repeat('x', 32000) . "}\n" . '= {{ $v }}';
+        $document = Carve::parse($source, new Options(extensions: [Details::bundle()], includes: $includes));
+        $renderer = new ChatRenderer((new FlavorRegistry())->get('slack'));
+        $before = memory_get_usage();
+        memory_reset_peak_usage();
+        $renderer->render($document);
+
+        self::assertLessThan(25_000_000, memory_get_peak_usage() - $before);
+    }
+
+    public function testAChildFlavorReplacesTheLineStartMarkers(): void
+    {
+        $parent = (new FlavorRegistry())->get('discord');
+        foreach ([[[], "# x\n\n> y\n"], [['#'], "\\# x\n\n> y\n"]] as [$markers, $message]) {
+            $flavor = ChatFlavor::fromArray(['id' => 'child', 'label' => 'Child', 'escape' => ['line_start' => $markers]], $parent);
+
+            self::assertSame($message, (new ChatRenderer($flavor))->render(Carve::parse('\# x' . "\n\n" . '\> y')));
         }
     }
 

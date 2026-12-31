@@ -15,11 +15,12 @@ final readonly class Escaper
     private const MARK = "\x06";
 
     /**
-     * What the renderer writes before the text of a line: quote and list prefixes and inline delimiters.
+     * What the renderer writes before the text of a line: quote and list prefixes and inline delimiters. A
+     * hyphen before `# ` makes small text.
      *
      * @var string
      */
-    private const LINE_PREFIX = '(?: *+(?:>|[-*]|\d++\.) )*+ *+[*_~|]*+-?';
+    private const LINE_PREFIX = '(?: *+(?:>|[-*]|\d++\.) )*+ *+[*_~|]*+(?:-(?=\x06\# ))?';
 
     /**
      * @param \MarkupCarve\Chat\EscapeMechanism $mechanism

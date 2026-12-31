@@ -44,9 +44,9 @@ final class ReferenceAddresses
 
     /**
      * The references of the document, each with its place in the copy, a label that equal references of a file share
-     * and whether it stands in an extension.
+     * and the extension views it stands in, of which the resolver skips some.
      *
-     * @var array<int, array{\MarkupCarve\Carve\Node, \MarkupCarve\Carve\Node, string, bool}>
+     * @var array<int, array{\MarkupCarve\Carve\Node, \MarkupCarve\Carve\Node, string, string}>
      */
     private array $references = [];
 
@@ -71,16 +71,15 @@ final class ReferenceAddresses
      */
     private array $slotted = [];
 
-    private function __construct(private readonly Document $document, private readonly Node $original, private readonly Node $tree, bool $showsTree)
+    private function __construct(private readonly Document $document, private readonly Node $original, Node $tree, bool $showsTree)
     {
         $usesSnippet = self::usesSnippet($document, $original);
-        $this->collect($original, $tree, '', false, false);
-        $hasOpen = array_filter($this->references, static fn (array $reference): bool => self::isOpen($reference[0])) !== [];
-        if ($usesSnippet && ($showsTree || $hasOpen)) {
+        $this->collect($original, $tree, '', false, '');
+        if ($usesSnippet) {
             SnippetExpander::expand($tree, false, (new EngineOptions())->semanticKeys);
         }
-        if ($hasOpen && ($usesSnippet || !self::isResolved($original))) {
-            $this->resolve($showsTree);
+        if (($usesSnippet || !self::isResolved($original)) && self::holdsOpen($original)) {
+            $this->resolve($tree, $showsTree);
         }
         $this->share();
     }
@@ -90,7 +89,7 @@ final class ReferenceAddresses
      */
     public static function of(Document $document, Node $original): ?self
     {
-        return self::isSettled($document, $original) ? null : (new self($document, $original, Extensions::copy($original), false))->withoutTree();
+        return self::isSettled($document, $original) || !self::holdsOpen($original) ? null : (new self($document, $original, Extensions::copy($original), false))->withoutNodes();
     }
 
     /**
@@ -133,7 +132,7 @@ final class ReferenceAddresses
         return $this->addresses[spl_object_id($reference)] ?? null;
     }
 
-    private function withoutTree(): self
+    private function withoutNodes(): self
     {
         $this->references = $this->headings = [];
 
@@ -176,6 +175,20 @@ final class ReferenceAddresses
         return false;
     }
 
+    private static function holdsOpen(Node $node): bool
+    {
+        if (self::isReference($node) && self::isOpen($node)) {
+            return true;
+        }
+        foreach (Walk::allKids($node) as $kid) {
+            if (self::holdsOpen($kid)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static function isExtension(Node $node): bool
     {
         return $node->kind === NodeType::BlockExtension || $node->kind === NodeType::InlineExtension;
@@ -209,46 +222,51 @@ final class ReferenceAddresses
     /**
      * Lists the references and headings of the document. Its copy has the same shape until its snippets are expanded.
      */
-    private function collect(Node $node, Node $copy, string $file, bool $isDefined, bool $isInExtension): void
+    private function collect(Node $node, Node $copy, string $file, bool $isDefined, string $view): void
     {
         $isDefined = $isDefined || $node->kind === NodeType::SnippetDefinition;
+        $fallback = [];
+        $fallbackView = $view;
         if (self::isExtension($node)) {
-            $isInExtension = true;
+            // Nodes of one extension are resolved in the same view, except where a caption forces the slots.
+            $name = "\2" . Walk::key($node) . (isset($node->f['caption']) ? '^' : '');
+            $fallback = array_fill_keys(array_map(spl_object_id(...), $node->fallbackNodes()), true);
+            $fallbackView = $view . $name . "\3";
+            $view .= $name . "\4";
             $key = Walk::key($node);
             $this->slotted[$key] = ($this->slotted[$key] ?? true) && ($node->children ?? []) + array_filter($node->slots()) !== [];
         }
         if (self::isReference($node)) {
             $copy->f[self::ORIGIN] = count($this->references);
             $label = implode("\0", [$file, $node->type, $node->f['refForm'], $node->f['namespace'] ?? '', $node->f['key'] ?? '']);
-            $this->references[] = [$node, $copy, $label, $isInExtension];
+            $this->references[] = [$node, $copy, $label, $view];
         } elseif ($node->kind === NodeType::Heading && !$isDefined) {
             $this->headings[] = [$node, $copy];
         } elseif ($node->kind === NodeType::IncludeNode && $node->children !== null) {
-            $file .= "\1" . ($node->f['file'] ?? '');
+            // The same selection of a file has the same definitions; the views of an extension hold an include twice.
+            $file .= "\1" . json_encode(array_intersect_key($node->f, ['file' => true, 'section' => true, 'options' => true]));
         }
         $copies = Walk::allKids($copy);
         foreach (Walk::allKids($node) as $index => $kid) {
-            $this->collect($kid, $copies[$index], $file, $isDefined, $isInExtension);
+            $this->collect($kid, $copies[$index], $file, $isDefined, isset($fallback[spl_object_id($kid)]) ? $fallbackView : $view);
         }
     }
 
-    private function resolve(bool $showsTree): void
+    private function resolve(Node $tree, bool $showsTree): void
     {
         $asked = [];
-        foreach ($this->references as [, $copy, $label, $isInExtension]) {
-            if ($isInExtension || !isset($asked[$label])) {
-                $asked[$isInExtension ? spl_object_id($copy) : $label] = $copy;
-            }
+        foreach ($this->references as [, $copy, $label, $view]) {
+            $asked[$view . $label] ??= $copy;
         }
-        $asIs = $showsTree ? self::fieldsBelow($this->tree) : [];
-        $this->prepare($this->tree, array_fill_keys(array_map(spl_object_id(...), $asked), true));
-        Resolver::resolve($this->tree, TypedSources::origin($this->document)?->source, $this->options());
+        $asIs = $showsTree ? self::fieldsBelow($tree) : [];
+        $this->prepare($tree, array_fill_keys(array_map(spl_object_id(...), $asked), true));
+        Resolver::resolve($tree, TypedSources::origin($this->document)?->source, $this->options());
         $moved = $this->movedHeadings();
-        foreach ($this->references as [$node, $copy, $label, $isInExtension]) {
+        foreach ($this->references as [$node, , $label, $view]) {
             if (!self::isOpen($node)) {
                 continue;
             }
-            $address = self::fields($isInExtension ? $copy : $asked[$label]);
+            $address = self::fields($asked[$view . $label]);
             $kept = $moved[$node->f['href'] ?? ''] ?? null;
             $this->addresses[spl_object_id($node)] = $address === [] && $kept !== null ? ['href' => $kept] : $address;
         }
@@ -352,8 +370,8 @@ final class ReferenceAddresses
         foreach ($this->references as [$node, , $label]) {
             $shared[$label] = ($shared[$label] ?? []) ?: $this->address($node) ?? self::fields($node);
         }
-        foreach ($this->references as [$node, , $label, $isInExtension]) {
-            if ($isInExtension && ($this->address($node) ?? self::fields($node)) === [] && $shared[$label] !== []) {
+        foreach ($this->references as [$node, , $label, $view]) {
+            if ($view !== '' && ($this->address($node) ?? self::fields($node)) === [] && $shared[$label] !== []) {
                 $this->addresses[spl_object_id($node)] = $shared[$label];
             }
         }

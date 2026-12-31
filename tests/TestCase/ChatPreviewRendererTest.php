@@ -666,6 +666,21 @@ final class ChatPreviewRendererTest extends TestCase
         self::assertSame(['#Acme', '#Acme'], $this->sameTargets($document));
     }
 
+    public function testSelectionsOfOneFileKeepTheirOwnDefinitions(): void
+    {
+        $part = "[t][r]\n\n[r]: #one\n\n[t][r]\n\n[r]: #two";
+        $includes = new Includes(static function (IncludeRequest $request) use ($part): IncludeResponse {
+            return new IncludeResponse(text: $part, id: $request->path);
+        });
+        $options = new Options(extensions: [Details::bundle()], includes: $includes);
+        $uses = '{{ part.crv @lines:1-3 }}' . "\n\n" . '{{ part.crv @lines:5-7 }}';
+        foreach ([$uses, "::: details \"S\"\n" . $uses . "\n:::"] as $source) {
+            $document = Carve::parse($source . "\n\n" . '{$v}: x' . "\n\n" . '{{ $v }}', $options);
+
+            self::assertSame(['#one', '#two'], $this->sameTargets($document));
+        }
+    }
+
     public function testANoteOfAnIncludeInDetailsOrdersTheHeadingsAsInTheHtml(): void
     {
         $part = '{$n}: [^a]' . "\n\n[^a]: = Acme";
