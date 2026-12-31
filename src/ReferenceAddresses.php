@@ -30,12 +30,10 @@ final class ReferenceAddresses
      *
      * @var array<string>
      */
-    public const FIELDS = ['href', 'src', 'title', 'tooltip'];
+    public const FIELDS = ['href', 'src', 'tooltip'];
 
     /**
-     * The open references by their place in the walk, and whether each stands in a snippet definition.
-     *
-     * @var array<int, array{\MarkupCarve\Carve\Node, bool}>
+     * @var array<\MarkupCarve\Chat\OpenReference>
      */
     private array $references = [];
 
@@ -53,38 +51,24 @@ final class ReferenceAddresses
      */
     private array $addresses = [];
 
-    private function __construct(private readonly Document $document, private readonly Node $original, private readonly bool $usesSnippet)
-    {
+    private function __construct(
+        private readonly Document $document,
+        private readonly Node $original,
+        private readonly bool $isResolved,
+        private readonly bool $usesSnippet,
+    ) {
+        $probes = new ProbeScope();
         $place = 0;
-        $this->collect($original, false, $place);
-        if ($this->references === []) {
-            return;
-        }
-        $options = $this->options();
-        // Null where no reference has a destination that the expansion could change.
-        $before = $this->hasFragment() ? $this->resolve($options, false) : null;
-        $after = $before === null || $usesSnippet ? $this->resolve($options, $usesSnippet) : $before;
-        $targets = new HeadingTargets($this->headings, $before->fragments ?? [], $after->fragments);
-        foreach ($this->references as $place => [$reference, $isDefined]) {
-            $address = $after->addresses[$place];
-            $href = $address['href'] ?? null;
-            $parsed = $reference->f['href'] ?? null;
-            if (is_string($parsed) && !isset($after->defined[$place])) {
-                // Where the resolver finds what the parse found, it knows every setting, and its new answer counts.
-                $isKnown = ($before->addresses[$place]['href'] ?? null) === $parsed;
-                $href = $isKnown
-                    ? $href ?? ($isDefined ? null : $targets->unchanged($parsed))
-                    : $targets->follow($parsed, $href, $isDefined);
-            }
-            unset($address['href']);
-            $address += $href === null ? [] : ['href' => $href];
-            $this->addresses[spl_object_id($reference)] = $address;
+        $this->collect($original, $probes, false, false, $place);
+        if ($this->references !== []) {
+            $this->settle($probes);
         }
         $this->references = $this->headings = [];
     }
 
     /**
-     * Null where the references stay as the parse resolved them: in a resolved document that uses no snippet.
+     * Null where the references stay as the parse resolved them: in a resolved document that uses no snippet and shows
+     * no extension view that the parse left out.
      */
     public static function of(Document $document, Node $original): ?self
     {
@@ -92,7 +76,9 @@ final class ReferenceAddresses
         $isResolved = is_array($stages) && in_array(DocumentStage::ReferenceResolution->value, $stages, true);
         $usesSnippet = self::usesSnippet($document, $original);
 
-        return $usesSnippet || !$isResolved ? new self($document, $original, $usesSnippet) : null;
+        return $usesSnippet || !$isResolved || self::lacksAddress($original, false)
+            ? new self($document, $original, $isResolved, $usesSnippet)
+            : null;
     }
 
     public static function usesSnippet(Document $document, Node $original): bool
@@ -126,23 +112,22 @@ final class ReferenceAddresses
         return array_filter(array_intersect_key($reference->f, array_flip(self::FIELDS)), is_string(...));
     }
 
-    /**
-     * A reference without an address, or to a heading: the expansion can change the id of any heading.
-     */
-    private static function isOpen(Node $node): bool
+    private static function isExtension(Node $node): bool
     {
-        if (!self::isReference($node) || $node->linkDefinition !== null) {
-            return false;
-        }
-        $address = $node->f[$node->kind === NodeType::Image ? 'src' : 'href'] ?? null;
-
-        return !is_string($address) || ($node->kind === NodeType::Link && str_starts_with($address, '#'));
+        return $node->kind === NodeType::BlockExtension || $node->kind === NodeType::InlineExtension;
     }
 
-    private function hasFragment(): bool
+    /**
+     * Whether an extension holds a reference without an address.
+     */
+    private static function lacksAddress(Node $node, bool $isInExtension): bool
     {
-        foreach ($this->references as [$reference]) {
-            if (isset($reference->f['href'])) {
+        if ($isInExtension && self::isReference($node) && self::fields($node) === []) {
+            return true;
+        }
+        $isInExtension = $isInExtension || self::isExtension($node);
+        foreach (Walk::allKids($node) as $kid) {
+            if (self::lacksAddress($kid, $isInExtension)) {
                 return true;
             }
         }
@@ -150,18 +135,81 @@ final class ReferenceAddresses
         return false;
     }
 
-    private function collect(Node $node, bool $isDefined, int &$place): void
+    /**
+     * A reference without an address, or to a fragment: the expansion can change the id of any heading.
+     */
+    private static function isOpen(Node $node): bool
+    {
+        if (!self::isReference($node)) {
+            return false;
+        }
+        $address = $node->f[$node->kind === NodeType::Image ? 'src' : 'href'] ?? null;
+
+        return !is_string($address) || ($node->kind === NodeType::Link && str_starts_with($address, '#'));
+    }
+
+    private function collect(Node $node, ProbeScope $probes, bool $isDefined, bool $isInExtension, int &$place): void
     {
         $isDefined = $isDefined || $node->kind === NodeType::SnippetDefinition;
+        $isInExtension = $isInExtension || self::isExtension($node);
         if ($node->kind === NodeType::Heading) {
             $this->headings[$place] = $node;
         } elseif (self::isOpen($node)) {
-            $this->references[$place] = [$node, $isDefined];
+            $this->references[] = new OpenReference($node, $probes->probe($node), $isDefined, $isInExtension);
+        } elseif ($node->kind === NodeType::IncludeNode && $node->children !== null) {
+            $probes = $probes->include($node);
         }
         $place++;
         foreach (Walk::allKids($node) as $kid) {
-            $this->collect($kid, $isDefined, $place);
+            $this->collect($kid, $probes, $isDefined, $isInExtension, $place);
         }
+    }
+
+    private function settle(ProbeScope $probes): void
+    {
+        $options = $this->options();
+        $before = $this->usesSnippet ? $this->resolve($options, $probes, false) : null;
+        $after = $this->resolve($options, $probes, $this->usesSnippet);
+        $targets = new HeadingTargets($this->headings, $before->fragments ?? [], $after->fragments);
+        foreach ($this->references as $reference) {
+            $address = $after->address($reference);
+            $href = $address['href'] ?? null;
+            if ($after->isDefined($reference)) {
+                $this->addresses[spl_object_id($reference->node)] = $address;
+
+                continue;
+            }
+            $href = $before === null
+                ? $reference->parsedHref() ?? $href
+                : $this->href($reference, $before->href($reference), $href, $targets);
+            unset($address['href']);
+            $this->addresses[spl_object_id($reference->node)] = $address + ($href === null ? [] : ['href' => $href]);
+        }
+    }
+
+    /**
+     * The destination of a reference to a heading. Where the resolver finds before the expansion what the parse found,
+     * it knows every setting of the parse, and its answer after the expansion counts.
+     *
+     * @param \MarkupCarve\Chat\OpenReference $reference
+     * @param string|null $before What the resolver finds before the expansion.
+     * @param string|null $after What the resolver finds after it.
+     * @param \MarkupCarve\Chat\HeadingTargets $targets
+     */
+    private function href(OpenReference $reference, ?string $before, ?string $after, HeadingTargets $targets): ?string
+    {
+        $parsed = $reference->parsedHref();
+        if ($parsed === null) {
+            // The parse saw the reference and found nothing, so only a snippet can give it a target.
+            $isUnknown = $before !== null && $this->isResolved && !$reference->isInExtension;
+
+            return $isUnknown && !$targets->isChanged($before, $after) ? null : $after;
+        }
+        if ($before !== $parsed) {
+            return $targets->follow($parsed, $after, $reference->isDefined);
+        }
+
+        return $after ?? ($reference->isDefined ? null : $targets->unchanged($parsed));
     }
 
     /**
@@ -173,6 +221,8 @@ final class ReferenceAddresses
         $origin = TypedSources::origin($this->document);
         $options = new EngineOptions();
         $options->quotes = $origin?->quotes;
+        // Without a snippet the ids of the parse stay.
+        $options->parseIds = $this->isResolved && !$this->usesSnippet;
         // Chat shows the panels of tabs, not their fallback, and the engine resolves what a renderer writes.
         foreach (Tabs::bundle()->definitions() as $definition) {
             if ($definition->renderer !== null) {
@@ -187,68 +237,43 @@ final class ReferenceAddresses
         return $options;
     }
 
-    private function resolve(EngineOptions $options, bool $expands): ResolvedAddresses
+    private function resolve(EngineOptions $options, ProbeScope $probes, bool $expands): ResolvedAddresses
     {
         $view = Extensions::copy($this->original);
-        $places = [];
+        $headings = [];
         $place = 0;
-        $this->prepare($view, $places, $place);
+        $this->prepare($view, $options->parseIds, $headings, $place);
         if ($expands) {
-            $holders = self::definitionHolders($view);
             SnippetSkeleton::expand($view);
-            // First, so a definition that the resolver also visits in its own place keeps the scope it has there.
-            $view->children = [...$holders, ...$view->children ?? []];
         }
+        $view->children = [...$view->children ?? [], ...$probes->nodes()];
         Resolver::resolve($view, TypedSources::origin($this->document)?->source, $options);
 
-        return ResolvedAddresses::of($places);
+        return new ResolvedAddresses($headings, $probes->probes());
     }
 
     /**
-     * The includes that hold a snippet definition, each with its definitions only. The resolver skips an include in
-     * an extension view that it does not show, but copies of its snippets can stand elsewhere.
-     *
-     * @return array<\MarkupCarve\Carve\Node>
-     */
-    private static function definitionHolders(Node $view): array
-    {
-        $holders = [];
-        foreach (SnippetExpander::registry($view) as [, $include]) {
-            if ($include === null || isset($holders[spl_object_id($include)])) {
-                continue;
-            }
-            $holder = Node::of(NodeType::IncludeNode, array_values(array_filter(
-                $include->children ?? [],
-                static fn (Node $child): bool => $child->kind === NodeType::SnippetDefinition || $child->kind === NodeType::LinkReferenceDefinition,
-            )));
-            $holder->f = array_intersect_key($include->f, ['file' => true]);
-            $holders[spl_object_id($include)] = $holder;
-        }
-
-        return array_values($holders);
-    }
-
-    /**
-     * Lists the headings and open references of the view by their place, and clears what the parse gave them. The
-     * resolver skips a node in an extension view that no output shows, and such a node must not keep the old result.
+     * Lists the headings of the view by their place. The resolver skips a heading in an extension view that no output
+     * shows, and such a heading must not keep the old id. It reads the probes in place of the references.
      *
      * @param \MarkupCarve\Carve\Node $node
-     * @param array<int, \MarkupCarve\Carve\Node> $places
+     * @param bool $keepsIds
+     * @param array<int, \MarkupCarve\Carve\Node> $headings
      * @param int $place
      */
-    private function prepare(Node $node, array &$places, int &$place): void
+    private function prepare(Node $node, bool $keepsIds, array &$headings, int &$place): void
     {
         if (isset($this->headings[$place])) {
-            unset($node->f['generatedId']);
-            $places[$place] = $node;
-        } elseif (isset($this->references[$place])) {
-            unset($node->f['href'], $node->f['src'], $node->f['tooltip']);
-            $node->linkDefinition = null;
-            $places[$place] = $node;
+            $headings[$place] = $node;
+            if (!$keepsIds) {
+                unset($node->f['generatedId']);
+            }
+        } elseif (self::isReference($node)) {
+            unset($node->f['namespace']);
         }
         $place++;
         foreach (Walk::allKids($node) as $kid) {
-            $this->prepare($kid, $places, $place);
+            $this->prepare($kid, $keepsIds, $headings, $place);
         }
     }
 }

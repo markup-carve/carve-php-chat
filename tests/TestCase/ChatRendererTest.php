@@ -977,4 +977,16 @@ final class ChatRendererTest extends TestCase
 
         self::assertLessThan(8_000_000, memory_get_peak_usage() - $before);
     }
+
+    public function testManyReferencesInASnippetShareTheirLongDestination(): void
+    {
+        $source = '{$v}: Acme' . "\n\n" . '{$n}: ' . str_repeat('[l][Acme] ', 1000) . "\n\n" . '{{ $n }}' . "\n\n{#" . str_repeat('x', 32000) . "}\n" . '= {{ $v }}';
+        $document = Carve::parse($source);
+        $renderer = new ChatRenderer((new FlavorRegistry())->get('slack'));
+        $before = memory_get_usage();
+        memory_reset_peak_usage();
+        $renderer->render($document);
+
+        self::assertLessThan(25_000_000, memory_get_peak_usage() - $before);
+    }
 }

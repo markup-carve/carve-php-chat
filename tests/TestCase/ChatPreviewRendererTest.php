@@ -595,6 +595,38 @@ final class ChatPreviewRendererTest extends TestCase
         self::assertSame($html[1], $this->sameTargets($document));
     }
 
+    #[DataProvider('includesInExtensions')]
+    public function testASnippetFromANestedIncludeResolvesInTheIncludingFile(string $container): void
+    {
+        $files = ['part.crv' => '{{ inner.crv }}' . "\n\n[r]: #part", 'inner.crv' => '{$n}: [t][r]'];
+        $includes = new Includes(static fn (IncludeRequest $request): IncludeResponse => new IncludeResponse(text: $files[$request->path], id: $request->path));
+        $options = new Options(extensions: [Details::bundle(), Tabs::bundle()], includes: $includes);
+        $document = Carve::parse($container . "\n\n" . '{{ $n }}' . "\n\n[r]: #main", $options);
+
+        self::assertStringContainsString('<a href="#part">t</a>', Carve::render($document, $options));
+        self::assertSame(['#part'], $this->sameTargets($document));
+    }
+
+    public function testAnUnrelatedSnippetGivesNoLinkThatTheQuotesOfTheParseRuleOut(): void
+    {
+        $source = '{$v}: x' . "\n\n" . '= {{ $v }}' . "\n\n= \"Hallo\"\n\n[t][„Hallo“] [t][“Hallo”]";
+
+        self::assertSame(['#Hallo'], $this->sameTargets(Engine::parse($source, ['extensions' => [SmartQuotes::bundle('de')]])));
+        self::assertSame(['#x-2'], $this->sameTargets(Engine::parse('{$v}: "x"' . "\n\n" . '= {{ $v }}' . "\n\n= \"x\"\n\n[t][„x“]", ['extensions' => [SmartQuotes::bundle('de')]])));
+    }
+
+    public function testReferencesInDetailsHaveTheirAddressesWithoutASnippet(): void
+    {
+        $details = "::: details \"S\"\n[t][r] [t][Acme]\n:::";
+        $rest = "\n\n= Acme\n\n[r]: /hello";
+
+        foreach ([$details, ":::: tabs\n::: tab \"One\"\n:" . str_replace("\n:::", "\n::::", $details) . "\n:::\n::::"] as $source) {
+            $options = new Options(headingIds: HeadingIds::Lower, extensions: [Details::bundle(), Tabs::bundle()]);
+            self::assertSame(['/hello', '#acme'], $this->sameTargets(Carve::parse($source . $rest, $options)));
+        }
+        self::assertSame(['/hello', '#Acme'], $this->sameTargets(Engine::parse($details . $rest, ['extensions' => [Details::bundle()]])));
+    }
+
     /**
      * @return array<string, array{string, array<string>}>
      */

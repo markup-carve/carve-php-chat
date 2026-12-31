@@ -4,50 +4,76 @@ declare(strict_types=1);
 
 namespace MarkupCarve\Chat;
 
-use MarkupCarve\Carve\Ast\NodeType;
 use MarkupCarve\Carve\Node;
 use MarkupCarve\Carve\Resolve\Resolver;
 
 /**
- * What one run of the resolver gave the headings and references of a tree. It keeps no node of the tree.
+ * What one run of the resolver gave the headings and probes of a tree. It keeps no node of the tree.
  *
  * @internal
  */
 final class ResolvedAddresses
 {
     /**
-     * @param array<int, string> $fragments The fragment of each heading with an id, by its place.
-     * @param array<int, array<string, string>> $addresses The address fields of each reference, by its place.
-     * @param array<int, true> $defined The places of the references that a link definition resolved.
+     * The fragment of each heading with an id, by its place.
+     *
+     * @var array<int, string>
      */
-    private function __construct(
-        public readonly array $fragments,
-        public readonly array $addresses,
-        public readonly array $defined,
-    ) {
+    public readonly array $fragments;
+
+    /**
+     * The address fields of each probe, by its object id.
+     *
+     * @var array<int, array<string, string>>
+     */
+    private readonly array $addresses;
+
+    /**
+     * The object ids of the probes that a link definition resolved.
+     *
+     * @var array<int, true>
+     */
+    private readonly array $defined;
+
+    /**
+     * @param array<int, \MarkupCarve\Carve\Node> $headings By their place.
+     * @param array<\MarkupCarve\Carve\Node> $probes
+     */
+    public function __construct(array $headings, array $probes)
+    {
+        $fragments = $addresses = $defined = [];
+        foreach ($headings as $place => $heading) {
+            $id = Resolver::idOf($heading);
+            if ($id !== null) {
+                $fragments[$place] = '#' . $id;
+            }
+        }
+        foreach ($probes as $probe) {
+            $addresses[spl_object_id($probe)] = ReferenceAddresses::fields($probe);
+            if ($probe->linkDefinition instanceof Node) {
+                $defined[spl_object_id($probe)] = true;
+            }
+        }
+        $this->fragments = $fragments;
+        $this->addresses = $addresses;
+        $this->defined = $defined;
     }
 
     /**
-     * @param array<int, \MarkupCarve\Carve\Node> $nodes The headings and references by their place.
+     * @return array<string, string>
      */
-    public static function of(array $nodes): self
+    public function address(OpenReference $reference): array
     {
-        $fragments = $addresses = $defined = [];
-        foreach ($nodes as $place => $node) {
-            if ($node->kind === NodeType::Heading) {
-                $id = Resolver::idOf($node);
-                if ($id !== null) {
-                    $fragments[$place] = '#' . $id;
-                }
+        return $this->addresses[spl_object_id($reference->probe)] ?? [];
+    }
 
-                continue;
-            }
-            $addresses[$place] = ReferenceAddresses::fields($node);
-            if ($node->linkDefinition instanceof Node) {
-                $defined[$place] = true;
-            }
-        }
+    public function href(OpenReference $reference): ?string
+    {
+        return $this->address($reference)['href'] ?? null;
+    }
 
-        return new self($fragments, $addresses, $defined);
+    public function isDefined(OpenReference $reference): bool
+    {
+        return isset($this->defined[spl_object_id($reference->probe)]);
     }
 }

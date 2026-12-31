@@ -74,6 +74,20 @@ final class HeadingTargets
     }
 
     /**
+     * Whether a snippet gives a reference another heading, or its heading the text.
+     *
+     * @param string $before The destination that the resolver finds before the expansion.
+     * @param string|null $after The destination that it finds after the expansion.
+     */
+    public function isChanged(string $before, ?string $after): bool
+    {
+        $heading = $this->parsed[$before] ?? null;
+        $found = $after === null ? null : $this->expanded[$after] ?? null;
+
+        return $heading === null || $found !== $heading || $this->usesSnippet[$heading];
+    }
+
+    /**
      * The destination of a reference that the resolver does not find as the parse did, because the tree lacks a setting
      * of the parse, such as the quotes of an engine tree. The reference keeps its heading, unless a snippet changes the
      * text of that heading or gives another one the same text.

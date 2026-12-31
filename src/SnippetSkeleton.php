@@ -202,7 +202,7 @@ final class SnippetSkeleton
     }
 
     /**
-     * A copy without what the copies of the engine lack: ids, and here also the destinations of its references.
+     * A copy without ids, as the engine makes it.
      */
     private static function copy(Node $node): Node
     {
@@ -210,7 +210,6 @@ final class SnippetSkeleton
         $pending = [$copy];
         while ($pending !== []) {
             $next = array_pop($pending);
-            unset($next->f['namespace']);
             $attrs = $next->f['attrs'] ?? null;
             if ($attrs instanceof Attrs) {
                 $attrs->id = null;
