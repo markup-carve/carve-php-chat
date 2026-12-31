@@ -177,7 +177,7 @@ final class ChatRenderer implements OutputWriter
         $typedDocument = match (true) {
             $document instanceof Document => $document,
             $fragment => Carve::parse(''),
-            default => ExpandedTree::typed($document),
+            default => ReferenceAddresses::typed($document),
         };
         $document = $document instanceof Document ? TypedSources::internal($document) : $document;
         $this->xrefLabels = $this->xrefCache[$typedDocument] ?? new XrefLabels($typedDocument);

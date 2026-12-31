@@ -12,6 +12,7 @@ use MarkupCarve\Carve\Extension\SmartQuotes;
 use MarkupCarve\Carve\Extension\Tabs;
 use MarkupCarve\Carve\Include\IncludeRequest;
 use MarkupCarve\Carve\Include\IncludeResponse;
+use MarkupCarve\Carve\Json\TypedSources;
 use MarkupCarve\Carve\Node;
 use MarkupCarve\Carve\Option\HeadingIds;
 use MarkupCarve\Carve\Option\Includes;
@@ -507,13 +508,6 @@ final class ChatPreviewRendererTest extends TestCase
         self::assertSame(['#Hallo', '#Hallo', '#x'], $this->sameTargets(Engine::parse($moved, $options)));
     }
 
-    public function testAReferenceKeepsTheHeadingOfTheParseBesideOneWithTheSameTextInOtherQuotes(): void
-    {
-        $source = '= "Hallo"' . "\n\n= „Hallo“\n\n[t][„Hallo“]\n\n" . '{$v}: x' . "\n\n" . '{{ $v }}';
-
-        self::assertSame(['#Hallo'], $this->sameTargets(Engine::parse($source, ['extensions' => [SmartQuotes::bundle('de')]])));
-    }
-
     public function testReferencesInATabLinkToAHeadingWithASnippet(): void
     {
         $source = '{$v}: Acme' . "\n\n" . '{$n}: [t][Acme]' . "\n\n" . '= {{ $v }}' . "\n\n:::: tabs\n::: tab \"One\"\n" . '{{ $n }} [o][Acme]' . "\n:::\n::::";
@@ -637,12 +631,63 @@ final class ChatPreviewRendererTest extends TestCase
         self::assertSame(['#part'], $this->sameTargets($document));
     }
 
-    public function testAnUnrelatedSnippetGivesNoLinkThatTheQuotesOfTheParseRuleOut(): void
+    public function testAnEngineTreeWithSnippetsLinksAsItsHtmlDoes(): void
     {
-        $source = '{$v}: x' . "\n\n" . '= {{ $v }}' . "\n\n= \"Hallo\"\n\n[t][„Hallo“] [t][“Hallo”]";
+        $options = ['extensions' => [SmartQuotes::bundle('de')]];
+        $sources = [
+            '{$v}: x' . "\n\n" . '= {{ $v }}' . "\n\n= \"Hallo\"\n\n[t][“Hallo”]",
+            '= "Hallo"' . "\n\n= „Hallo“\n\n[t][„Hallo“]\n\n" . '{$v}: x' . "\n\n" . '{{ $v }}',
+        ];
+        foreach ($sources as $source) {
+            $tree = Engine::parse($source, $options);
+            preg_match_all('/<a href="([^"]*)">t/', Engine::renderWithDiagnostics($tree)->html, $html);
 
-        self::assertSame(['#Hallo'], $this->sameTargets(Engine::parse($source, ['extensions' => [SmartQuotes::bundle('de')]])));
-        self::assertSame(['#x-2'], $this->sameTargets(Engine::parse('{$v}: "x"' . "\n\n" . '= {{ $v }}' . "\n\n= \"x\"\n\n[t][„x“]", ['extensions' => [SmartQuotes::bundle('de')]])));
+            self::assertCount(1, $html[1]);
+            self::assertSame($html[1], $this->sameTargets($tree));
+        }
+        self::assertSame(['#x-2'], $this->sameTargets(Engine::parse('{$v}: "x"' . "\n\n" . '= {{ $v }}' . "\n\n= \"x\"\n\n[t][„x“]", $options)));
+    }
+
+    public function testAnUnresolvedReferenceInDetailsLeavesTheOtherReferencesAlone(): void
+    {
+        $source = '= "Hallo"' . "\n\n[t][“Hallo”] [t][„Hallo“]\n\n::: details \"S\"\n[t][r] [t][none]\n:::\n\n[r]: /hello";
+        $tree = Engine::parse($source, ['extensions' => [SmartQuotes::bundle('de'), Details::bundle()]]);
+
+        self::assertSame(['#Hallo', '/hello'], $this->sameTargets($tree));
+    }
+
+    public function testAReferenceInTheCaptionOfAnIncludeLinksAsTheHtmlDoes(): void
+    {
+        $includes = new Includes(static fn (IncludeRequest $request): IncludeResponse => new IncludeResponse(text: '> q', id: $request->path));
+        $options = new Options(includes: $includes);
+        $document = Carve::parse('{$v}: Acme' . "\n\n" . '{{ part.crv @code:php }}' . "\n^ [t][Acme]\n\n[t][Acme]\n\n" . '= {{ $v }}', $options);
+
+        self::assertInstanceOf(Node::class, TypedSources::internal($document)->children[1]->f['caption'] ?? null);
+        self::assertSame(['#Acme', '#Acme'], $this->sameTargets($document));
+    }
+
+    public function testANoteOfAnIncludeInDetailsOrdersTheHeadingsAsInTheHtml(): void
+    {
+        $part = '{$n}: [^a]' . "\n\n[^a]: = Acme";
+        $includes = new Includes(static fn (IncludeRequest $request): IncludeResponse => new IncludeResponse(text: $part, id: $request->path));
+        $options = new Options(extensions: [Details::bundle()], includes: $includes);
+        $document = Carve::parse("::: details \"S\"\n" . '{{ part.crv }}' . "\n:::\n\n" . '{{ $n }} [t][Acme] [b][Other]' . "\n\n[^a]: = Other", $options);
+        preg_match_all('/<a href="([^"]*)">[tb]</', Carve::render($document, $options), $html);
+
+        self::assertSame(['#Acme'], $html[1]);
+        self::assertSame($html[1], $this->sameTargets($document));
+    }
+
+    public function testAHeadingThatTheSnippetBudgetRefusesIsNoTarget(): void
+    {
+        $source = '{$n}: ' . str_repeat('[t][u] ', 100) . "\n\n" . '{$h}: AcmeLongHeadingThatWillNotFit' . "\n\n" . '[b][AcmeLongHeadingThatWillNotFit]' . "\n\n"
+            . str_repeat('{{ $n }}' . "\n\n", 84) . '= {{ $h }}' . "\n\n[u]: /url";
+        $document = Carve::parse($source);
+        $preview = $this->slackPreview($document);
+
+        self::assertStringContainsString('{{ $h }}', $preview);
+        self::assertStringNotContainsString('href="#', Carve::render($document));
+        self::assertStringNotContainsString('href="#', $preview);
     }
 
     public function testReferencesInDetailsHaveTheirAddressesWithoutASnippet(): void
@@ -660,14 +705,14 @@ final class ChatPreviewRendererTest extends TestCase
     /**
      * @return array<string, array{string, array<string>}>
      */
-    public static function headingsThatKeepTheirId(): array
+    public static function headingsWithASnippetAndAnId(): array
     {
         $heading = "{#x}\n" . '= Acme {{ $v }}' . "\n\n";
 
         return [
-            'unknown snippet' => [$heading . '[t][Acme]', ['#x']],
-            'recursive snippet' => ['{$v}: a {{ $v }}' . "\n\n" . $heading . '[t][Acme]', ['#x']],
-            'known snippet' => ['{$v}: Inc' . "\n\n" . $heading . '[t][Acme]', ['#x']],
+            'unknown snippet' => [$heading . '[t][Acme]', []],
+            'recursive snippet' => ['{$v}: a {{ $v }}' . "\n\n" . $heading . '[t][Acme]', []],
+            'known snippet' => ['{$v}: Inc' . "\n\n" . $heading . '[t][Acme]', []],
             'another heading with the text' => ['{$v}: Inc' . "\n\n" . '{$n}: [t][Acme]' . "\n\n" . $heading . "= Acme\n\n[t][Acme] " . '{{ $n }}', ['#Acme', '#Acme']],
         ];
     }
@@ -676,10 +721,10 @@ final class ChatPreviewRendererTest extends TestCase
      * @param string $source
      * @param array<string> $targets
      */
-    #[DataProvider('headingsThatKeepTheirId')]
-    public function testAReferenceToAHeadingThatKeepsItsIdKeepsALink(string $source, array $targets): void
+    #[DataProvider('headingsWithASnippetAndAnId')]
+    public function testAReferenceToAPartOfAHeadingWithASnippetLinksAsTheHtmlDoes(string $source, array $targets): void
     {
-        preg_match_all('/<a href="([^"]*)">t/', Carve::render(Carve::parse($source)), $html);
+        preg_match_all('/<a href="([^"]*)">t/', Engine::renderWithDiagnostics($source)->html, $html);
 
         self::assertSame($targets, $html[1]);
         self::assertSame($targets, $this->sameTargets(Carve::parse($source)));

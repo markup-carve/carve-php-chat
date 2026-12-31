@@ -116,10 +116,10 @@ final class ChatPreviewRenderer
             return $this->renderTree($document);
         }
 
-        $typed = $document instanceof Document ? $document : ExpandedTree::typed($document);
+        $typed = $document instanceof Document ? $document : ReferenceAddresses::typed($document);
         $this->xrefLabels = $this->xrefCache[$typed] ?? new XrefLabels($typed);
         $this->xrefCache[$typed] = $this->xrefLabels;
-        $this->previewCache[$typed] ??= ExpandedTree::of($typed, TypedSources::internal($typed));
+        $this->previewCache[$typed] ??= ReferenceAddresses::expandedTree($typed, TypedSources::internal($typed));
 
         return $this->renderTree($this->previewCache[$typed]);
     }

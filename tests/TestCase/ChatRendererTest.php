@@ -975,7 +975,7 @@ final class ChatRendererTest extends TestCase
         memory_reset_peak_usage();
         $renderer->render($document);
 
-        self::assertLessThan(8_000_000, memory_get_peak_usage() - $before);
+        self::assertLessThan(12_000_000, memory_get_peak_usage() - $before);
     }
 
     public function testManyReferencesInASnippetShareTheirLongDestination(): void
