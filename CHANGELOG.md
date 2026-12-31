@@ -19,7 +19,7 @@ All notable changes to this project are documented in this file.
 - Previews show the titles of admonitions and divs, tab labels and panels, and footnote numbers, as the message does. They follow the `drop` and `appendix` fallbacks of a flavor (#63).
 - The message length is counted in UTF-16 code units, or in the unit that the flavor names in `offsets`, instead of bytes. Text with letters outside ASCII is no longer reported as too long when it fits (#63).
 - `discord-bot` link labels no longer show extra backslashes, neither in names such as `snake_case` (#63) nor before brackets inside inline code (#64).
-- Links to headings use the heading ids of the HTML in messages and previews, also when a snippet writes the text of the heading, and references inside `details` keep their link (#68, #72).
+- Links to headings use the heading ids of the HTML in messages and previews, also when a snippet writes the text of the heading, and references inside `details` keep their link (#68, #72). A reference has to name the whole heading text: for `= Acme {{ $v }}`, `[t][Acme]` no longer links, as in Carve JS and Carve RS (#73).
 - Inline code that starts or ends with a backtick is set apart from its fence, so Discord no longer reads it as a code block or as plain text (#69).
 - Text that starts a line with `#` or `>` and a space keeps a backslash in Discord messages, so it no longer becomes a heading or a quote. A flavor lists such markers in `escape.line_start` (#70).
 - Glossary terms, color swatches and other claimed inline extensions no longer lose their text in messages and previews (#74).
