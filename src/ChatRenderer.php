@@ -124,7 +124,7 @@ final class ChatRenderer implements OutputWriter
     /**
      * The addresses of the references after the snippets are expanded; null where the parse resolved them for good, and for a fragment.
      */
-    private ?ExpandedTree $expanded = null;
+    private ?ReferenceAddresses $addresses = null;
 
     private XrefLabels $xrefLabels;
 
@@ -182,7 +182,7 @@ final class ChatRenderer implements OutputWriter
         $document = $document instanceof Document ? TypedSources::internal($document) : $document;
         $this->xrefLabels = $this->xrefCache[$typedDocument] ?? new XrefLabels($typedDocument);
         $this->xrefCache[$typedDocument] = $this->xrefLabels;
-        $this->expanded = $fragment ? null : ExpandedTree::of($typedDocument, $document);
+        $this->addresses = $fragment ? null : ReferenceAddresses::of($typedDocument, $document);
         $this->losses = [];
         $this->footnotes = new Footnotes($this->flavor);
         $this->styleNames = $this->styleData = [];
@@ -208,8 +208,7 @@ final class ChatRenderer implements OutputWriter
             }
             $lines[] = '[' . $number . '] ' . trim($this->children($note));
         }
-        // It holds a copy of the tree.
-        $this->expanded = null;
+        $this->addresses = null;
         if ($lines !== []) {
             $text = rtrim($text) . "\n\n" . implode("\n", $lines);
         }
@@ -521,7 +520,7 @@ final class ChatRenderer implements OutputWriter
             $count += 1 + $innerCount;
             $bytes += $innerBytes;
             $fields = $this->addressedFields($node);
-            $reference = $this->expanded?->address($node) === null ? $this->reference($node, $scope) : null;
+            $reference = $this->addresses?->address($node) === null ? $this->reference($node, $scope) : null;
             foreach (self::WRITTEN_FIELDS as $field) {
                 $own = $fields[$field] ?? null;
                 $taken = $reference?->f[$field] ?? null;
@@ -562,7 +561,7 @@ final class ChatRenderer implements OutputWriter
      */
     private function addressedFields(Node $node): array
     {
-        $address = $this->expanded?->address($node);
+        $address = $this->addresses?->address($node);
 
         return $address === null ? $node->f : $address + array_diff_key($node->f, ['href' => true]);
     }
@@ -575,7 +574,7 @@ final class ChatRenderer implements OutputWriter
         $fields = $this->addressedFields($node);
         // A resolved reference carries the title of its definition as `tooltip`.
         $value = $fields[$field] ?? ($field === 'title' ? $fields['tooltip'] ?? null : null);
-        if ($value === null && $this->activeSnippets !== [] && $this->expanded?->address($node) === null) {
+        if ($value === null && $this->activeSnippets !== [] && $this->addresses?->address($node) === null) {
             $reference = $this->reference($node, $this->scope);
             $value = $reference?->f[match ($field) {
                 'src' => 'href',

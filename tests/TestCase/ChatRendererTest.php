@@ -960,4 +960,21 @@ final class ChatRendererTest extends TestCase
 
         self::assertLessThan(1_100_000, strlen((new ChatRenderer((new FlavorRegistry())->get('slack')))->render(Carve::parse($source))));
     }
+
+    public function testRepeatedReferencesToALongHeadingIdTakeNoMemoryPerCopy(): void
+    {
+        $source = '{$n0}: [l][Acme]' . "\n\n";
+        for ($i = 1; $i <= 11; $i++) {
+            $use = '{{ $n' . ($i - 1) . ' }}';
+            $source .= '{$n' . $i . '}: ' . $use . ' ' . $use . "\n\n";
+        }
+        $source .= '{{ $n11 }}' . "\n\n{#" . str_repeat('x', 32000) . "}\n= Acme";
+        $document = Carve::parse($source);
+        $renderer = new ChatRenderer((new FlavorRegistry())->get('slack'));
+        $before = memory_get_usage();
+        memory_reset_peak_usage();
+        $renderer->render($document);
+
+        self::assertLessThan(8_000_000, memory_get_peak_usage() - $before);
+    }
 }

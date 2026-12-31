@@ -119,16 +119,9 @@ final class ChatPreviewRenderer
         $typed = $document instanceof Document ? $document : ExpandedTree::typed($document);
         $this->xrefLabels = $this->xrefCache[$typed] ?? new XrefLabels($typed);
         $this->xrefCache[$typed] = $this->xrefLabels;
-        $this->previewCache[$typed] ??= $this->tree($typed);
+        $this->previewCache[$typed] ??= ExpandedTree::of($typed, TypedSources::internal($typed));
 
         return $this->renderTree($this->previewCache[$typed]);
-    }
-
-    private function tree(Document $document): Node
-    {
-        $original = TypedSources::internal($document);
-
-        return ExpandedTree::of($document, $original)->tree ?? $original;
     }
 
     private function renderTree(Node $root): string

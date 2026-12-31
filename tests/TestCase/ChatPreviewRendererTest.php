@@ -534,6 +534,9 @@ final class ChatPreviewRendererTest extends TestCase
             'moved heading in a tab' => [$snippets . '= {{ $v }}!' . $tab("= Acme\n\n[t][Acme]") . '[t][Acme]'],
             'moved heading in details' => [$snippets . '= {{ $v }}!' . $details("= Acme\n\n[t][Acme]" . ' {{ $n }}') . '[t][Acme]'],
             'heading with a snippet in a tab' => [$snippets . $tab('= {{ $v }}' . "\n\n[t][Acme]") . '{{ $n }}'],
+            'note order changed by a snippet' => ['{$n}: [^b]' . "\n\n" . '{{ $n }} [^a] [t][Acme]' . "\n\n[^a]: = Acme\n\n[^b]: = Acme"],
+            'note order changed by a nested note in a snippet' => ['{$n}: [^b]' . "\n\n" . '{$m}: ^[x {{ $n }}]' . "\n\n" . '{$a}: [^a]' . "\n\n" . '{{ $m }} ^[y {{ $a }}] [t][Acme]' . "\n\n[^a]: = Acme\n\n[^b]: = Acme"],
+            'shared id where a snippet gives one heading the text' => ['{$w}: Acme' . "\n\n" . '{$n}: [t][Acme]' . "\n\n{#x}\n= A\n\n{#x}\n" . '= {{ $w }}' . "\n\n= Acme\n\n" . '{{ $n }}'],
             'snippet in a tab before its definition' => ['= {{ $v }}' . $tab('= Acme' . "\n\n" . 'x {{ $n }}') . $snippets . '{{ $n }}'],
         ];
     }
@@ -546,6 +549,49 @@ final class ChatPreviewRendererTest extends TestCase
         preg_match_all('/<a href="([^"]*)">t/', Carve::render($document, $options), $html);
 
         self::assertNotSame([], $html[1]);
+        self::assertSame($html[1], $this->sameTargets($document));
+    }
+
+    public function testASnippetInDetailsTakesTheHeadingAwayFromAReference(): void
+    {
+        $source = '{$w}: B' . "\n\n" . '{$n}: [t][A]' . "\n\n::: details \"S\"\n" . '= A{{ $w }}' . "\n:::\n\n" . '{{ $n }}';
+        $options = new Options(extensions: [Details::bundle()]);
+        $document = Carve::parse($source, $options);
+
+        self::assertStringNotContainsString('<a ', Carve::render($document, $options));
+        self::assertSame([], $this->sameTargets($document));
+    }
+
+    public function testASnippetLinkInAnIncludeResolvesInItsFile(): void
+    {
+        $part = '{$n}: [t][r] [t][Acme]' . "\n\n[r]: /part";
+        $includes = new Includes(static fn (IncludeRequest $request): IncludeResponse => new IncludeResponse(text: $part, id: $request->path));
+        $source = '{{ part.crv }}' . "\n\n" . '{$v}: Acme' . "\n\n" . '{{ $n }} [t][r]' . "\n\n" . '= {{ $v }}' . "\n\n[r]: /main";
+
+        self::assertSame(['/part', '#Acme', '/main'], $this->sameTargets(Carve::parse($source, new Options(includes: $includes))));
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function includesInExtensions(): array
+    {
+        return [
+            'details' => ["::: details \"S\"\n" . '{{ part.crv }}' . "\n:::"],
+            'tabs' => [":::: tabs\n::: tab \"One\"\n" . '{{ part.crv }}' . "\n:::\n::::"],
+        ];
+    }
+
+    #[DataProvider('includesInExtensions')]
+    public function testASnippetFromAnIncludeInAnExtensionLinksAsTheHtmlDoes(string $container): void
+    {
+        $part = '{$n}: [t][Acme] [t][r] [t][s]' . "\n\n[r]: /part\n\n[s]: #part";
+        $includes = new Includes(static fn (IncludeRequest $request): IncludeResponse => new IncludeResponse(text: $part, id: $request->path));
+        $options = new Options(extensions: [Details::bundle(), Tabs::bundle()], includes: $includes);
+        $document = Carve::parse($container . "\n\n" . '{$v}: Acme' . "\n\n" . '{{ $n }}' . "\n\n" . '= {{ $v }}' . "\n\n[r]: /main\n\n[s]: #main", $options);
+        preg_match_all('/<a href="([^"]*)">t/', Carve::render($document, $options), $html);
+
+        self::assertSame(['#Acme', '/part', '#part'], $html[1]);
         self::assertSame($html[1], $this->sameTargets($document));
     }
 

@@ -59,7 +59,9 @@ final class DefinitionWalk
             $visit($item, $scope);
             if (!isset(self::LEAVES[$item->type])) {
                 $inner = $item->type === 'include' ? [spl_object_id($item), ...$scope] : $scope;
-                self::walk([$item->children ?? [], ...array_values($item->f)], $inner, $visit, $depth + 1);
+                // C2-A-024: the slots of an extension come before its fallback, as the snippet registry of the engine reads them.
+                $fields = isset($item->f['slots']) ? ['slots' => $item->f['slots']] + $item->f : $item->f;
+                self::walk([$item->children ?? [], ...array_values($fields)], $inner, $visit, $depth + 1);
             }
         }
     }
