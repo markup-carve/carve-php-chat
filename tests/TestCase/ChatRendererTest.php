@@ -948,4 +948,16 @@ final class ChatRendererTest extends TestCase
     {
         self::assertSame($message, (new ChatRenderer((new FlavorRegistry())->get('slack')))->render(Carve::parse($source)));
     }
+
+    public function testHeadingIdsInSnippetLinksCountAgainstTheTextBudget(): void
+    {
+        $source = '{$v}: Acme' . "\n\n" . '{$n0}: [l][Acme]' . "\n\n";
+        for ($i = 1; $i <= 10; $i++) {
+            $use = '{{ $n' . ($i - 1) . ' }}';
+            $source .= '{$n' . $i . '}: ' . $use . ' ' . $use . "\n\n";
+        }
+        $source .= '{{ $n10 }}' . "\n\n{#" . str_repeat('x', 2000) . "}\n" . '= {{ $v }}';
+
+        self::assertLessThan(1_100_000, strlen((new ChatRenderer((new FlavorRegistry())->get('slack')))->render(Carve::parse($source))));
+    }
 }

@@ -9,6 +9,7 @@ use MarkupCarve\Carve\Ast\Node\Document;
 use MarkupCarve\Carve\EngineOptions;
 use MarkupCarve\Carve\Export\ExportHeadingIds;
 use MarkupCarve\Carve\Extension\Extensions;
+use MarkupCarve\Carve\Extension\Tabs;
 use MarkupCarve\Carve\Json\TypedSources;
 use MarkupCarve\Carve\Json\TypedTree;
 use MarkupCarve\Carve\Node;
@@ -48,18 +49,32 @@ final class ExpandedTree
     private array $originals = [];
 
     /**
-     * The first heading of each fragment before the expansion.
+     * The first heading of each fragment before the expansion, by its place among the originals.
      *
-     * @var array<string, \MarkupCarve\Carve\Node>
+     * @var array<string, int>
      */
     private array $headings = [];
 
     /**
-     * The fragment of each heading after the expansion, by the object id of the original.
+     * The first heading of each fragment after the expansion, by its place among the originals.
      *
-     * @var array<int, string|null>
+     * @var array<string, int>
+     */
+    private array $expandedHeadings = [];
+
+    /**
+     * The fragment of each heading after the expansion.
+     *
+     * @var array<int, string>
      */
     private array $fragments = [];
+
+    /**
+     * Whether a snippet writes a part of the heading.
+     *
+     * @var array<int, bool>
+     */
+    private array $usesSnippet = [];
 
     /**
      * Each open reference of the copy with its counterpart in the resolved view.
@@ -91,8 +106,16 @@ final class ExpandedTree
         }
         // The view numbers captions again, so only addresses come from it.
         $this->pair($this->tree, self::view($document, $original, $this->tree));
+        // The view does not resolve a copy that no output shows, so the copies with a target come first.
+        foreach ([true, false] as $hasTarget) {
+            foreach ($this->references as [$node, $resolved]) {
+                if (isset($resolved->f['href']) === $hasTarget) {
+                    $this->remember($node, $resolved);
+                }
+            }
+        }
         foreach ($this->references as [$node, $resolved]) {
-            $this->resolve($node, $resolved);
+            $this->apply($node, $resolved);
         }
     }
 
@@ -142,6 +165,12 @@ final class ExpandedTree
         $origin = TypedSources::origin($document);
         $options = new EngineOptions();
         $options->quotes = $origin?->quotes;
+        // Chat shows the panels of tabs, not their fallback, and the engine resolves what a renderer writes.
+        foreach (Tabs::bundle()->definitions() as $definition) {
+            if ($definition->renderer !== null) {
+                $options->rendered[$definition->name . "\0" . $definition->version] = $definition->renderer;
+            }
+        }
         $options->headingIds = $origin->headingIds
             ?? TypedSources::resolvedHeadingIds($document)
             ?? ExportHeadingIds::of($original, null, $options->quotes)
@@ -159,12 +188,15 @@ final class ExpandedTree
     {
         $isHeading = $original->type === 'heading';
         if ($isHeading || self::isReference($original)) {
-            $copy->f[self::ORIGIN] = count($this->originals);
+            $place = count($this->originals);
+            $copy->f[self::ORIGIN] = $place;
             $this->originals[] = $original;
             $this->hasReference = $this->hasReference || !$isHeading;
-        }
-        if ($isHeading) {
-            $this->headings['#' . Resolver::idOf($original)] ??= $original;
+            if ($isHeading) {
+                // An extension holds its content twice; only a heading that the view resolves gets an id again.
+                unset($copy->f['generatedId']);
+                $this->usesSnippet[$place] = SnippetExpander::holds($original, false);
+            }
         }
         $copies = Walk::allKids($copy);
         foreach (Walk::allKids($original) as $index => $child) {
@@ -198,10 +230,14 @@ final class ExpandedTree
         if ($node->type !== $view->type) {
             return;
         }
-        $original = $this->original($node);
-        if ($original?->type === 'heading') {
+        $place = $this->place($node);
+        if ($place !== null && $node->type === 'heading') {
             $id = Resolver::idOf($view);
-            $this->fragments[spl_object_id($original)] = $id === null ? null : '#' . $id;
+            if ($id !== null) {
+                $this->fragments[$place] = '#' . $id;
+                $this->expandedHeadings['#' . $id] ??= $place;
+                $this->headings['#' . Resolver::idOf($this->originals[$place])] ??= $place;
+            }
         } elseif (self::isOpen($node)) {
             $this->references[] = [$node, $view];
         }
@@ -213,45 +249,73 @@ final class ExpandedTree
         }
     }
 
-    private function original(Node $copy): ?Node
+    private function place(Node $copy): ?int
     {
         $origin = $copy->f[self::ORIGIN] ?? null;
 
-        return is_int($origin) ? $this->originals[$origin] : null;
-    }
-
-    private function resolve(Node $node, Node $resolved): void
-    {
-        $original = $this->original($node);
-        $address = array_filter(
-            array_intersect_key($resolved->f, array_flip(self::ADDRESS)),
-            is_string(...),
-        );
-        $before = $original?->f['href'] ?? null;
-        if (is_string($before) && !isset($address['href'])) {
-            $kept = $this->keptFragment($before);
-            $address += $kept === null ? [] : ['href' => $kept];
-        }
-        foreach (self::ADDRESS as $field) {
-            unset($node->f[$field]);
-        }
-        $node->f = $address + $node->f;
-        if ($original !== null) {
-            $this->addresses[spl_object_id($original)] ??= $address;
-        }
+        return is_int($origin) ? $origin : null;
     }
 
     /**
-     * The view does not know every setting of a parse, such as the quotes of an engine tree, so it can miss a target
-     * that the parse found. Such a reference follows its heading, unless a snippet changes the text of that heading.
+     * All copies of a reference have the same address, so the first copy with an address counts.
      */
-    private function keptFragment(string $fragment): ?string
+    private function remember(Node $node, Node $resolved): void
     {
-        $heading = $this->headings[$fragment] ?? null;
+        $place = $this->place($node);
+        if ($place === null) {
+            return;
+        }
+        $original = $this->originals[$place];
+        $address = self::fields($resolved);
+        $href = $this->href($original->f['href'] ?? null, $resolved);
+        if ($href === null) {
+            unset($address['href']);
+        } else {
+            $address['href'] = $href;
+        }
+        $known = $this->addresses[spl_object_id($original)] ?? [];
+        $this->addresses[spl_object_id($original)] = $known + $address;
+    }
+
+    private function apply(Node $node, Node $resolved): void
+    {
+        $place = $this->place($node);
+        $address = $place === null ? self::fields($resolved) : $this->addresses[spl_object_id($this->originals[$place])];
+        $node->f = $address + array_diff_key($node->f, array_flip(self::ADDRESS));
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private static function fields(Node $resolved): array
+    {
+        return array_filter(array_intersect_key($resolved->f, array_flip(self::ADDRESS)), is_string(...));
+    }
+
+    /**
+     * The view does not know every setting of a parse, such as the quotes of an engine tree, so it can find another
+     * heading than the parse did. A resolved reference keeps its heading, unless a snippet changes the text of that
+     * heading or gives another one the same text.
+     *
+     * @param mixed $before The destination before the expansion.
+     * @param \MarkupCarve\Carve\Node $resolved
+     */
+    private function href(mixed $before, Node $resolved): ?string
+    {
+        $href = $resolved->f['href'] ?? null;
+        $href = is_string($href) ? $href : null;
+        if (!is_string($before) || $resolved->linkDefinition !== null) {
+            return $href;
+        }
+        $heading = $this->headings[$before] ?? null;
         if ($heading === null) {
-            return $fragment;
+            return $href ?? $before;
+        }
+        $found = $href === null ? null : $this->expandedHeadings[$href] ?? null;
+        if ($this->usesSnippet[$heading] || ($found !== null && $this->usesSnippet[$found])) {
+            return $href;
         }
 
-        return SnippetExpander::holds($heading, false) ? null : $this->fragments[spl_object_id($heading)] ?? null;
+        return $this->fragments[$heading];
     }
 }

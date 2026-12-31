@@ -507,6 +507,66 @@ final class ChatPreviewRendererTest extends TestCase
         self::assertSame(['#Hallo', '#Hallo', '#x'], $this->sameTargets(Engine::parse($moved, $options)));
     }
 
+    public function testAReferenceKeepsTheHeadingOfTheParseBesideOneWithTheSameTextInOtherQuotes(): void
+    {
+        $source = '= "Hallo"' . "\n\n= „Hallo“\n\n[t][„Hallo“]\n\n" . '{$v}: x' . "\n\n" . '{{ $v }}';
+
+        self::assertSame(['#Hallo'], $this->sameTargets(Engine::parse($source, ['extensions' => [SmartQuotes::bundle('de')]])));
+    }
+
+    public function testReferencesInATabLinkToAHeadingWithASnippet(): void
+    {
+        $source = '{$v}: Acme' . "\n\n" . '{$n}: [t][Acme]' . "\n\n" . '= {{ $v }}' . "\n\n:::: tabs\n::: tab \"One\"\n" . '{{ $n }} [o][Acme]' . "\n:::\n::::";
+
+        self::assertSame(['#Acme', '#Acme'], $this->sameTargets(Engine::parse($source, ['extensions' => [Tabs::bundle()]])));
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function headingsInExtensions(): array
+    {
+        $snippets = '{$v}: Acme' . "\n\n" . '{$n}: [t][Acme]' . "\n\n";
+        $tab = static fn (string $body): string => "\n\n:::: tabs\n::: tab \"One\"\n" . $body . "\n:::\n::::\n\n";
+        $details = static fn (string $body): string => "\n\n::: details \"S\"\n" . $body . "\n:::\n\n";
+
+        return [
+            'moved heading in a tab' => [$snippets . '= {{ $v }}!' . $tab("= Acme\n\n[t][Acme]") . '[t][Acme]'],
+            'moved heading in details' => [$snippets . '= {{ $v }}!' . $details("= Acme\n\n[t][Acme]" . ' {{ $n }}') . '[t][Acme]'],
+            'heading with a snippet in a tab' => [$snippets . $tab('= {{ $v }}' . "\n\n[t][Acme]") . '{{ $n }}'],
+            'snippet in a tab before its definition' => ['= {{ $v }}' . $tab('= Acme' . "\n\n" . 'x {{ $n }}') . $snippets . '{{ $n }}'],
+        ];
+    }
+
+    #[DataProvider('headingsInExtensions')]
+    public function testLinksToHeadingsInExtensionsAreThoseOfTheHtml(string $source): void
+    {
+        $options = new Options(extensions: [Tabs::bundle(), Details::bundle()]);
+        $document = Carve::parse($source, $options);
+        preg_match_all('/<a href="([^"]*)">t/', Carve::render($document, $options), $html);
+
+        self::assertNotSame([], $html[1]);
+        self::assertSame($html[1], $this->sameTargets($document));
+    }
+
+    public function testManyReferencesToALongHeadingWithASnippetAreLinear(): void
+    {
+        $time = static function (int $count): float {
+            $document = Carve::parse('{$v}: B' . "\n\n" . '= A{{ $v }}' . str_repeat('[^a]', $count) . "\n\n" . str_repeat('[u][A] ', $count) . "\n\n[^a]: note");
+            $preview = new ChatPreviewRenderer((new FlavorRegistry())->get('slack'));
+            $before = getrusage();
+            $preview->render($document);
+            $after = getrusage();
+            if ($before === false || $after === false) {
+                self::fail('The CPU time is not available.');
+            }
+
+            return ($after['ru_utime.tv_sec'] - $before['ru_utime.tv_sec']) + ($after['ru_utime.tv_usec'] - $before['ru_utime.tv_usec']) / 1e6;
+        };
+
+        self::assertLessThan(9.0, min($time(3000), $time(3000)) / max(0.001, min($time(750), $time(750))));
+    }
+
     public function testATreeWithoutResolvedReferencesHasTheSameLinksInPreviewAndMessage(): void
     {
         $tree = json_decode(Carve::encodeTree(Carve::parse("= Hello\n\n[t][Hello]")), true);

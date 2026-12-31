@@ -520,9 +520,10 @@ final class ChatRenderer implements OutputWriter
             [$innerCount, $innerBytes] = $this->measure($inner, $scope);
             $count += 1 + $innerCount;
             $bytes += $innerBytes;
-            $reference = $this->reference($node, $scope);
+            $fields = $this->addressedFields($node);
+            $reference = $this->expanded?->address($node) === null ? $this->reference($node, $scope) : null;
             foreach (self::WRITTEN_FIELDS as $field) {
-                $own = $node->f[$field] ?? null;
+                $own = $fields[$field] ?? null;
                 $taken = $reference?->f[$field] ?? null;
                 $bytes += (is_string($own) ? strlen($own) : 0) + (is_string($taken) ? strlen($taken) : 0);
             }
@@ -555,15 +556,26 @@ final class ChatRenderer implements OutputWriter
     }
 
     /**
+     * The fields of a node with the address it has after the snippets are expanded.
+     *
+     * @return array<string, mixed>
+     */
+    private function addressedFields(Node $node): array
+    {
+        $address = $this->expanded?->address($node);
+
+        return $address === null ? $node->f : $address + array_diff_key($node->f, ['href' => true]);
+    }
+
+    /**
      * A field of a link or image; inside a snippet copy, which the parse left unresolved, from its definition.
      */
     private function linkField(Node $node, string $field): string
     {
-        $address = $this->expanded?->address($node);
-        $fields = $address === null ? $node->f : $address + array_diff_key($node->f, ['href' => true]);
+        $fields = $this->addressedFields($node);
         // A resolved reference carries the title of its definition as `tooltip`.
         $value = $fields[$field] ?? ($field === 'title' ? $fields['tooltip'] ?? null : null);
-        if ($value === null && $address === null && $this->activeSnippets !== []) {
+        if ($value === null && $this->activeSnippets !== [] && $this->expanded?->address($node) === null) {
             $reference = $this->reference($node, $this->scope);
             $value = $reference?->f[match ($field) {
                 'src' => 'href',
