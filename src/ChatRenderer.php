@@ -213,7 +213,7 @@ final class ChatRenderer implements OutputWriter
             $text = rtrim($text) . "\n\n" . implode("\n", $lines);
         }
         $text = preg_replace('/\n{3,}/', "\n\n", $text) ?? $text;
-        $text = str_replace(self::BLANK_LINE, '', trim($text)) . "\n";
+        $text = $this->flavor->escaper()->finishLines(str_replace(self::BLANK_LINE, '', trim($text)) . "\n");
         $ranges = [];
         if ($this->rangeMode) {
             [$text, $ranges] = $this->extractRanges($text);
@@ -700,6 +700,7 @@ final class ChatRenderer implements OutputWriter
 
     private function fence(string $content, string $language = ''): string
     {
+        $content = $this->flavor->escaper()->dropLineMarks($content);
         if ($this->rangeMode && $this->flavor->styleFor('code_block') !== null) {
             return $this->markStyled('code_block', $content, $language === '' ? [] : ['language' => $language]) . "\n\n";
         }
@@ -1110,7 +1111,9 @@ final class ChatRenderer implements OutputWriter
         // A flavor may list the backslash among its own characters.
         $doubles = $this->flavor->escaper()->escape('\\') !== '\\';
 
-        return $this->flavor->escaper()->escape($doubles ? $content : $this->escapeLabelBackslashes($content));
+        $escaped = $this->flavor->escaper()->escape($doubles ? $content : $this->escapeLabelBackslashes($content));
+
+        return $this->flavor->escaper()->markLineStarts($escaped);
     }
 
     /**

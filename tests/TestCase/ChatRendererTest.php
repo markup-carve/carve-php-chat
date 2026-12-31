@@ -1028,4 +1028,46 @@ final class ChatRendererTest extends TestCase
 
         self::assertSame("[a `` [x]` `` \\[b\\]](https://e.com)\n", $message);
     }
+
+    /**
+     * @return array<string, array{string, string}>
+     */
+    public static function blockMarkersInText(): array
+    {
+        return [
+            'heading' => ['\# x', '\# x'],
+            'deeper heading' => ['\## x', '\## x'],
+            'each character escaped' => ['\#\# x', '\## x'],
+            'too many signs' => ['\#### x', '#### x'],
+            'quote' => ['\> x', '\> x'],
+            'quote to the end' => ['\>\>\> x', '\>>> x'],
+            'inside a line' => ['a # x > y', 'a # x > y'],
+            'no space' => ['#tag and \>x', '#tag and >x'],
+            'second line' => ["a\n\\# x", "a\n\\# x"],
+            'own heading and quote' => ["= T\n\n> q", "# T\n\n> q"],
+            'in a quote' => ['> \# x', '> \# x'],
+            'in a list' => ["- \\# x\n- \\> y", "- \\# x\n- \\> y"],
+            'in bold text' => ['*\# x*', '**\# x**'],
+            'small text' => ['-# x', '-\# x'],
+            'code' => ['`# x`', '`# x`'],
+            'code block' => ["```\n# x\n> y\n```", "```\n# x\n> y\n```"],
+            'table' => ['| # x | y |', "```\n# x  y\n```"],
+            'title' => ["::: note \"# T\"\nx\n:::", "\\# T:\nx"],
+        ];
+    }
+
+    #[DataProvider('blockMarkersInText')]
+    public function testDiscordKeepsBlockMarkersOfTheTextAsText(string $source, string $message): void
+    {
+        foreach (['discord', 'discord-bot'] as $id) {
+            self::assertSame($message . "\n", (new ChatRenderer((new FlavorRegistry())->get($id)))->render(Carve::parse($source)), $id);
+        }
+    }
+
+    public function testABlockMarkerFromASnippetStaysText(): void
+    {
+        $message = (new ChatRenderer((new FlavorRegistry())->get('discord')))->render(Carve::parse('{$v}: \# x' . "\n\n" . '{{ $v }}' . "\n\n" . 'a {{ $v }}'));
+
+        self::assertSame("\\# x\n\na # x\n", $message);
+    }
 }

@@ -239,6 +239,8 @@ Keyed by Carve 0.2 AST type strings. Node fields live in `MarkupCarve\Carve\Node
 | `fallback` | `unwrap`, `carve`, `inline`, `codeblock`, `appendix`, `drop` |
 | `link.style` | `none`, `markdown`, `slackPipe`, `html` |
 | `escape.mechanism` | `backslash`, `entities`, `none` |
+| `escape.chars` | with `backslash`: the characters that get a backslash in all text |
+| `escape.line_start` | with `backslash`: markers such as `#` or `>` that get a backslash only where text starts a line with one and a space |
 | `output` | `markup` (default), `ranges` |
 | `offsets` | `utf16` (default), `utf8`, `codepoints` - the unit of range offsets and of the message length |
 | `style` | style name per node, range-based only (e.g. `BOLD`) |
