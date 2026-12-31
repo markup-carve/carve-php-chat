@@ -549,6 +549,34 @@ final class ChatPreviewRendererTest extends TestCase
         self::assertSame($html[1], $this->sameTargets($document));
     }
 
+    /**
+     * @return array<string, array{string, array<string>}>
+     */
+    public static function headingsThatKeepTheirId(): array
+    {
+        $heading = "{#x}\n" . '= Acme {{ $v }}' . "\n\n";
+
+        return [
+            'unknown snippet' => [$heading . '[t][Acme]', ['#x']],
+            'recursive snippet' => ['{$v}: a {{ $v }}' . "\n\n" . $heading . '[t][Acme]', ['#x']],
+            'known snippet' => ['{$v}: Inc' . "\n\n" . $heading . '[t][Acme]', ['#x']],
+            'another heading with the text' => ['{$v}: Inc' . "\n\n" . '{$n}: [t][Acme]' . "\n\n" . $heading . "= Acme\n\n[t][Acme] " . '{{ $n }}', ['#Acme', '#Acme']],
+        ];
+    }
+
+    /**
+     * @param string $source
+     * @param array<string> $targets
+     */
+    #[DataProvider('headingsThatKeepTheirId')]
+    public function testAReferenceToAHeadingThatKeepsItsIdKeepsALink(string $source, array $targets): void
+    {
+        preg_match_all('/<a href="([^"]*)">t/', Carve::render(Carve::parse($source)), $html);
+
+        self::assertSame($targets, $html[1]);
+        self::assertSame($targets, $this->sameTargets(Carve::parse($source)));
+    }
+
     public function testManyReferencesToALongHeadingWithASnippetAreLinear(): void
     {
         $time = static function (int $count): float {

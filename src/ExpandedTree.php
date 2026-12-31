@@ -77,6 +77,13 @@ final class ExpandedTree
     private array $usesSnippet = [];
 
     /**
+     * The originals that stand in a snippet definition, whose copies the engine resolves only after the expansion.
+     *
+     * @var array<int, true>
+     */
+    private array $defined = [];
+
+    /**
      * Each open reference of the copy with its counterpart in the resolved view.
      *
      * @var array<array{\MarkupCarve\Carve\Node, \MarkupCarve\Carve\Node}>
@@ -184,13 +191,17 @@ final class ExpandedTree
     /**
      * Both trees have the same shape here.
      */
-    private function tag(Node $original, Node $copy): void
+    private function tag(Node $original, Node $copy, bool $defined = false): void
     {
+        $defined = $defined || $original->type === 'snippet_definition';
         $isHeading = $original->type === 'heading';
         if ($isHeading || self::isReference($original)) {
             $place = count($this->originals);
             $copy->f[self::ORIGIN] = $place;
             $this->originals[] = $original;
+            if ($defined) {
+                $this->defined[$place] = true;
+            }
             $this->hasReference = $this->hasReference || !$isHeading;
             if ($isHeading) {
                 // An extension holds its content twice; only a heading that the view resolves gets an id again.
@@ -200,7 +211,7 @@ final class ExpandedTree
         }
         $copies = Walk::allKids($copy);
         foreach (Walk::allKids($original) as $index => $child) {
-            $this->tag($child, $copies[$index]);
+            $this->tag($child, $copies[$index], $defined);
         }
     }
 
@@ -267,7 +278,7 @@ final class ExpandedTree
         }
         $original = $this->originals[$place];
         $address = self::fields($resolved);
-        $href = $this->href($original->f['href'] ?? null, $resolved);
+        $href = $this->href($original->f['href'] ?? null, $resolved, isset($this->defined[$place]));
         if ($href === null) {
             unset($address['href']);
         } else {
@@ -295,12 +306,14 @@ final class ExpandedTree
     /**
      * The view does not know every setting of a parse, such as the quotes of an engine tree, so it can find another
      * heading than the parse did. A resolved reference keeps its heading, unless a snippet changes the text of that
-     * heading or gives another one the same text.
+     * heading or gives another one the same text. Without another target, a reference outside a snippet also keeps a
+     * heading with a new text whose id stays, because that link still works.
      *
      * @param mixed $before The destination before the expansion.
      * @param \MarkupCarve\Carve\Node $resolved
+     * @param bool $defined Whether the reference stands in a snippet.
      */
-    private function href(mixed $before, Node $resolved): ?string
+    private function href(mixed $before, Node $resolved, bool $defined): ?string
     {
         $href = $resolved->f['href'] ?? null;
         $href = is_string($href) ? $href : null;
@@ -312,6 +325,9 @@ final class ExpandedTree
             return $href ?? $before;
         }
         $found = $href === null ? null : $this->expandedHeadings[$href] ?? null;
+        if ($href === null && $this->usesSnippet[$heading]) {
+            return !$defined && $this->fragments[$heading] === $before ? $before : null;
+        }
         if ($this->usesSnippet[$heading] || ($found !== null && $this->usesSnippet[$found])) {
             return $href;
         }
