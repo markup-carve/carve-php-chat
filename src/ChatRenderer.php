@@ -689,6 +689,10 @@ final class ChatRenderer implements OutputWriter
         $close = (string)($config['close'] ?? $open);
         if ($open !== '' && str_contains($content, $open)) {
             $open = $close = str_repeat($open[0], max(strlen($open), $this->longestRun($content, $open[0]) + 1));
+            if ($open[0] === '`') {
+                // A reader removes one space between the fence and a backtick, also before further spaces.
+                $content = (str_starts_with(ltrim($content, ' '), '`') ? ' ' : '') . $content . (str_ends_with(rtrim($content, ' '), '`') ? ' ' : '');
+            }
         }
 
         return $open . $content . $close;

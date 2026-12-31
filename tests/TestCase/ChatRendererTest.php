@@ -453,8 +453,8 @@ final class ChatRendererTest extends TestCase
             'backslash and brackets in code' => ['`a\\[0]`', '`a\\[0]`'],
             'brackets in marked code' => ['*`a[0]`* b\\]', '**`a[0]`** b\\]'],
             'brackets in code with a backtick' => ['``a`[0]``', '``a`[0]``'],
-            'bracket behind a merged fence' => ['`` `](https://e.com) ``', '```\\](https://e.com) ``'],
-            'bracket before a merged fence' => ['`` ]` ``', '`` \\]```'],
+            'bracket in code with a backtick at its start' => ['`` `](https://e.com) ``', '`` `](https://e.com) ``'],
+            'bracket in code with a backtick at its end' => ['`` ]` ``', '`` ]` ``'],
             'code spans that touch' => ['`a`{% c %}``x`]``', '`a```x`\\]``'],
             'code after an address in angle brackets' => ['<https://e.com/`>](https://m.com)`', '<https://e.com/`>\\](https://m.com)`'],
             'code after an email in angle brackets' => ['<a`@e.com>](https://m.com)`', '<a`@e.com>\\](https://m.com)`'],
@@ -1009,5 +1009,23 @@ final class ChatRendererTest extends TestCase
             self::assertSame($message, (new ChatRenderer($flavor))->render($document), $id);
             self::assertSame($preview, (new ChatPreviewRenderer($flavor))->render($document), $id);
         }
+    }
+
+    public function testCodeWithABacktickAtItsEdgeStaysApartFromItsFence(): void
+    {
+        $document = Carve::parse('A `` `x` `` b `` x` `` c `` `x `` d ``x`y`` e');
+
+        foreach (['discord', 'discord-bot'] as $id) {
+            $message = (new ChatRenderer((new FlavorRegistry())->get($id)))->render($document);
+
+            self::assertSame("A `` `x` `` b `` x` `` c `` `x `` d ``x`y`` e\n", $message, $id);
+        }
+    }
+
+    public function testALinkLabelKeepsCodeWithABacktickAtItsEdge(): void
+    {
+        $message = (new ChatRenderer((new FlavorRegistry())->get('discord-bot')))->render(Carve::parse('[a `` [x]` `` [b]](https://e.com)'));
+
+        self::assertSame("[a `` [x]` `` \\[b\\]](https://e.com)\n", $message);
     }
 }
