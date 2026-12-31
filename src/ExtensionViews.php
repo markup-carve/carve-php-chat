@@ -6,6 +6,7 @@ namespace MarkupCarve\Chat;
 
 use MarkupCarve\Carve\Ast\NodeType;
 use MarkupCarve\Carve\Node;
+use MarkupCarve\Carve\Resolve\PlainText;
 use MarkupCarve\Carve\Resolve\Resolver;
 use MarkupCarve\Carve\Resolve\Walk;
 
@@ -27,17 +28,35 @@ final class ExtensionViews
     public static function shareIds(Node $node): void
     {
         if (self::isExtension($node)) {
-            $slots = self::headings(self::slotNodes($node));
-            $fallback = self::headings($node->fallbackNodes());
-            if (count($slots) === count($fallback)) {
-                foreach ($slots as $index => $heading) {
-                    self::shareId($heading, $fallback[$index]);
+            $slots = self::byText(self::headings(self::slotNodes($node)));
+            foreach (self::byText(self::headings($node->fallbackNodes())) as $text => $headings) {
+                foreach ($headings as $index => $heading) {
+                    if (isset($slots[$text][$index])) {
+                        self::shareId($slots[$text][$index], $heading);
+                    }
                 }
             }
         }
         foreach (Walk::allKids($node) as $kid) {
             self::shareIds($kid);
         }
+    }
+
+    /**
+     * An extension can order its views differently or leave a heading out, so only headings with the same text match.
+     *
+     * @param array<\MarkupCarve\Carve\Node> $headings
+     *
+     * @return array<string, array<int, \MarkupCarve\Carve\Node>>
+     */
+    private static function byText(array $headings): array
+    {
+        $byText = [];
+        foreach ($headings as $heading) {
+            $byText['=' . PlainText::of($heading->children ?? [])][] = $heading;
+        }
+
+        return $byText;
     }
 
     private static function shareId(Node $one, Node $other): void
@@ -80,7 +99,7 @@ final class ExtensionViews
             if ($node->kind === NodeType::Heading) {
                 $headings[] = $node;
             }
-            array_push($headings, ...self::headings(self::isExtension($node) && $node->slots() !== [] ? self::slotNodes($node) : Walk::allKids($node)));
+            array_push($headings, ...self::headings(self::isExtension($node) && $node->fallbackNodes() !== [] ? self::slotNodes($node) : Walk::allKids($node)));
         }
 
         return $headings;
