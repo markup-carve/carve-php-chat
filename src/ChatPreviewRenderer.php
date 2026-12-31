@@ -301,7 +301,7 @@ final class ChatPreviewRenderer
     private function children(Node $node): string
     {
         $out = '';
-        $children = $node->children ?? [];
+        $children = LeafText::children($node);
         foreach ($children as $index => $child) {
             if ($child->type === 'soft_break' && ($children[$index + 1]->type ?? '') === 'comment') {
                 continue;
@@ -660,7 +660,7 @@ final class ChatPreviewRenderer
             'cell_wrap', 'soft_break', 'hard_break' => ' ',
             'ruby' => LeafText::ruby($node, $this->plainNodes(...)),
             'footnote_ref', 'inline_footnote' => $this->noteMarker($node) ?? $this->plainNodes($node->children ?? []),
-            default => LeafText::of($node) ?? $this->plainNodes($node->children ?? []),
+            default => LeafText::of($node) ?? $this->plainNodes(LeafText::children($node)),
         };
     }
 

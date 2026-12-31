@@ -6,6 +6,9 @@ namespace MarkupCarve\Chat\Test\TestCase;
 
 use MarkupCarve\Carve\Ast\Node\Document;
 use MarkupCarve\Carve\Carve;
+use MarkupCarve\Carve\Extension\ColorSwatch;
+use MarkupCarve\Carve\Extension\Glossary;
+use MarkupCarve\Carve\Extension\IndexTerms;
 use MarkupCarve\Carve\Extension\Tabs;
 use MarkupCarve\Carve\Include\IncludeRequest;
 use MarkupCarve\Carve\Include\IncludeResponse;
@@ -988,5 +991,23 @@ final class ChatRendererTest extends TestCase
         $renderer->render($document);
 
         self::assertLessThan(25_000_000, memory_get_peak_usage() - $before);
+    }
+
+    public function testAClaimedInlineExtensionWritesItsFallback(): void
+    {
+        $source = 'a :term[*x* y] b' . "\n\n" . 'a :color[#f00] b' . "\n\n" . 'a :index[xx] b' . "\n\n| :term[q] | r |";
+        $document = Carve::parse($source, new Options(extensions: [Glossary::bundle(), ColorSwatch::bundle(), IndexTerms::bundle()]));
+        $expected = [
+            'slack' => ["a *x* y b\n\na #f00 b\n\na  b\n\n```\nq  r\n```\n", '<p>a <strong>x</strong> y b</p><p>a #f00 b</p><p>a  b</p><pre><code>q  r</code></pre>'],
+            'telegram-html' => ["a <b>x</b> y b\n\na #f00 b\n\na  b\n\n<pre>\nq  r\n</pre>\n", '<p>a <strong>x</strong> y b</p><p>a #f00 b</p><p>a  b</p><pre><code>q  r</code></pre>'],
+            'discord' => ["a **x** y b\n\na #f00 b\n\na  b\n\n```\nq  r\n```\n", '<p>a <strong>x</strong> y b</p><p>a #f00 b</p><p>a  b</p><pre><code>q  r</code></pre>'],
+            'signal' => ["a x y b\n\na #f00 b\n\na  b\n\nq  r\n", "<div class=\"chat-plain\">a <strong>x</strong> y b\n\na #f00 b\n\na  b\n\nq  r\n</div>"],
+        ];
+        foreach ($expected as $id => [$message, $preview]) {
+            $flavor = (new FlavorRegistry())->get($id);
+
+            self::assertSame($message, (new ChatRenderer($flavor))->render($document), $id);
+            self::assertSame($preview, (new ChatPreviewRenderer($flavor))->render($document), $id);
+        }
     }
 }

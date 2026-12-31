@@ -199,6 +199,8 @@ extension, and several targets have a real spoiler of their own:
 ```
 
 An extension without an entry of its own follows the plain `inline_extension` entry.
+One that a registered extension claims, such as a glossary term, writes the text of
+its fallback.
 
 A div that names itself keeps that name as a leading label, because chat has no
 box to draw around it: `::: warning` becomes a `Warning:` line, and a titled

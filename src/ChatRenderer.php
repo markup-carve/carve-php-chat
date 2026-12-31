@@ -512,7 +512,7 @@ final class ChatRenderer implements OutputWriter
             if (!$node instanceof Node) {
                 continue;
             }
-            $inner = $node->children ?? [];
+            $inner = LeafText::children($node);
             foreach (['pairs', 'base', 'annotation'] as $slot) {
                 $inner = [...$inner, ...(is_array($node->f[$slot] ?? null) ? $node->f[$slot] : [])];
             }
@@ -985,7 +985,7 @@ final class ChatRenderer implements OutputWriter
             return $leaf;
         }
         $out = '';
-        foreach ($node->children ?? [] as $child) {
+        foreach (LeafText::children($node) as $child) {
             $out .= $this->plain($child);
         }
 
@@ -1010,7 +1010,7 @@ final class ChatRenderer implements OutputWriter
     private function children(Node $node): string
     {
         $out = '';
-        $children = $node->children ?? [];
+        $children = LeafText::children($node);
         foreach ($children as $index => $child) {
             if ($child->type === 'soft_break' && ($children[$index + 1]->type ?? '') === 'comment') {
                 continue;

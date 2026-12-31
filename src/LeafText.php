@@ -41,6 +41,18 @@ final class LeafText
     }
 
     /**
+     * The children of a node; an inline extension without any shows its fallback.
+     *
+     * @return array<\MarkupCarve\Carve\Node>
+     */
+    public static function children(Node $node): array
+    {
+        $children = $node->children ?? [];
+
+        return $children === [] && $node->type === 'inline_extension' ? $node->fallbackNodes() : $children;
+    }
+
+    /**
      * Each base with its annotation in parentheses, both given by `$text`.
      *
      * @param \MarkupCarve\Carve\Node $node
