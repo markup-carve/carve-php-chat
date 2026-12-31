@@ -921,4 +921,31 @@ final class ChatRendererTest extends TestCase
 
         self::assertSame("{_under_}\n", (new ChatRenderer((new FlavorRegistry())->get('slack')))->render($document));
     }
+
+    /**
+     * @return array<string, array{string, string}>
+     */
+    public static function referencesToHeadingsWithSnippets(): array
+    {
+        return [
+            'text from a snippet' => [
+                '{$product}: Acme' . "\n\n" . '{$note}: read [the guide][Acme]' . "\n\n" . '= {{ $product }}' . "\n\n" . '{{ $note }} first',
+                "*Acme*\n\nread <#Acme|the guide> first\n",
+            ],
+            'id moved by an earlier snippet' => [
+                '{$v}: A-b' . "\n\n" . '{$n}: [t][A b]' . "\n\n" . '{{ $n }} [u][A b]' . "\n\n" . '= {{ $v }}' . "\n\n= A b",
+                "<#A-b-2|t> <#A-b-2|u>\n\n*A-b*\n\n*A b*\n",
+            ],
+            'text changed by a snippet' => [
+                '{$w}: B' . "\n\n" . '= A{{ $w }}' . "\n\n[u][A]",
+                "*AB*\n\nu\n",
+            ],
+        ];
+    }
+
+    #[DataProvider('referencesToHeadingsWithSnippets')]
+    public function testMessageLinksToTheHeadingIdsAfterTheSnippetExpansion(string $source, string $message): void
+    {
+        self::assertSame($message, (new ChatRenderer((new FlavorRegistry())->get('slack')))->render(Carve::parse($source)));
+    }
 }

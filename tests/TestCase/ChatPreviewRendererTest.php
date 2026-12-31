@@ -8,6 +8,7 @@ use MarkupCarve\Carve\Ast\Node\Document;
 use MarkupCarve\Carve\Carve;
 use MarkupCarve\Carve\Engine;
 use MarkupCarve\Carve\Extension\Details;
+use MarkupCarve\Carve\Extension\SmartQuotes;
 use MarkupCarve\Carve\Extension\Tabs;
 use MarkupCarve\Carve\Include\IncludeRequest;
 use MarkupCarve\Carve\Include\IncludeResponse;
@@ -463,7 +464,7 @@ final class ChatPreviewRendererTest extends TestCase
 
             self::assertStringContainsString('<a href="#' . $id . '">t</a>', $html, $mode->value);
             self::assertStringContainsString('id="' . $id . '"', $html, $mode->value);
-            self::assertStringContainsString('<a href="#' . $id . '" ', $this->slackPreview($document), $mode->value);
+            self::assertSame(['#' . $id], $this->sameTargets($document), $mode->value);
         }
     }
 
@@ -479,11 +480,7 @@ final class ChatPreviewRendererTest extends TestCase
         $source = '{$v}: Acme' . "\n\n" . '{$n}: [t][Acme]' . "\n\n" . '{{ $n }} [t][Acme] [t][r]' . "\n\n"
             . '= {{ $v }}!' . "\n\n= Acme\n\n[r]: #Acme";
         $outside = str_replace('{{ $n }} ', '', $source);
-        $targets = function (string $source): array {
-            preg_match_all('/<a href="([^"]*)"/', $this->slackPreview(Carve::parse($source)), $links);
-
-            return $links[1];
-        };
+        $targets = fn (string $source): array => $this->sameTargets(Carve::parse($source));
 
         self::assertStringContainsString('<section id="Acme-2">', Carve::render(Carve::parse($source)));
         self::assertSame(['#Acme-2', '#Acme-2', '#Acme'], $targets($source));
@@ -495,6 +492,27 @@ final class ChatPreviewRendererTest extends TestCase
         $source = '{$w}: B' . "\n\n" . '{$n}: [t][A]' . "\n\n" . '{{ $n }} [u][A]' . "\n\n" . '= A{{ $w }}';
 
         self::assertSame('<p>t u</p><p><strong>AB</strong></p>', $this->slackPreview(Carve::parse($source)));
+        self::assertSame([], $this->sameTargets(Carve::parse($source)));
+    }
+
+    public function testSnippetsKeepLinksThatTheParseResolvedWithOtherQuotes(): void
+    {
+        $options = ['extensions' => [SmartQuotes::bundle('de')]];
+        $source = '= "Hallo"' . "\n\n" . '[t][„Hallo“]';
+        $used = '{$v}: x' . "\n\n" . '{$n}: [t][„Hallo“]' . "\n\n" . '{{ $v }} {{ $n }}' . "\n\n" . $source;
+        $moved = $used . "\n\n" . '= {{ $v }}' . "\n\n= x\n\n[t][x]";
+
+        self::assertSame(['#Hallo'], $this->sameTargets(Engine::parse($source, $options)));
+        self::assertSame(['#Hallo', '#Hallo'], $this->sameTargets(Engine::parse($used, $options)));
+        self::assertSame(['#Hallo', '#Hallo', '#x'], $this->sameTargets(Engine::parse($moved, $options)));
+    }
+
+    public function testATreeWithoutResolvedReferencesHasTheSameLinksInPreviewAndMessage(): void
+    {
+        $tree = json_decode(Carve::encodeTree(Carve::parse("= Hello\n\n[t][Hello]")), true);
+        unset($tree['stages'], $tree['children'][1]['children'][0]['href']);
+
+        self::assertSame(['#Hello'], $this->sameTargets(Carve::decodeTree((string)json_encode($tree))));
     }
 
     public function testPreviewOfAnEngineTreeKeepsItsHeadingIdMode(): void
@@ -521,6 +539,21 @@ final class ChatPreviewRendererTest extends TestCase
         $document = Carve::parse($source, new Options(headingIds: HeadingIds::Off));
 
         self::assertSame('<p>t</p><p><strong>Acme</strong></p>', $this->slackPreview($document));
+    }
+
+    /**
+     * The link targets of the preview, which the message must share.
+     *
+     * @return array<string>
+     */
+    private function sameTargets(Document|Node $document): array
+    {
+        $flavor = (new FlavorRegistry())->get('slack');
+        preg_match_all('/<([^|<>\s]+)\|/', (new ChatRenderer($flavor))->render($document), $message);
+        preg_match_all('/<a href="([^"]*)"/', (new ChatPreviewRenderer($flavor))->render($document), $preview);
+        self::assertSame($message[1], $preview[1]);
+
+        return $preview[1];
     }
 
     private function slackPreview(Document $document): string

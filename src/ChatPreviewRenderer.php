@@ -8,7 +8,6 @@ use Closure;
 use MarkupCarve\Carve\Ast\Node\Document;
 use MarkupCarve\Carve\Carve;
 use MarkupCarve\Carve\Json\TypedSources;
-use MarkupCarve\Carve\Json\TypedTree;
 use MarkupCarve\Carve\Node;
 use MarkupCarve\Carve\Resolve\TableGrid;
 use WeakMap;
@@ -117,19 +116,19 @@ final class ChatPreviewRenderer
             return $this->renderTree($document);
         }
 
-        $typed = $document instanceof Document ? $document : TypedTree::fromInternal($document, null);
-        $headingIds = $document instanceof Node ? $document->resolvedHeadingIds() : null;
-        if ($headingIds !== null) {
-            TypedSources::rememberResolvedHeadingIds($typed, $headingIds);
-        }
+        $typed = $document instanceof Document ? $document : ExpandedTree::typed($document);
         $this->xrefLabels = $this->xrefCache[$typed] ?? new XrefLabels($typed);
         $this->xrefCache[$typed] = $this->xrefLabels;
-        $origin = TypedSources::origin($typed);
-        $internal = $origin?->snippets === false
-            ? TypedSources::internal($typed)
-            : $this->previewCache[$typed] ??= PreviewTree::of($typed);
+        $this->previewCache[$typed] ??= $this->tree($typed);
 
-        return $this->renderTree($internal);
+        return $this->renderTree($this->previewCache[$typed]);
+    }
+
+    private function tree(Document $document): Node
+    {
+        $original = TypedSources::internal($document);
+
+        return ExpandedTree::of($document, $original)->tree ?? $original;
     }
 
     private function renderTree(Node $root): string

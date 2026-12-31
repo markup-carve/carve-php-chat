@@ -121,6 +121,11 @@ final class ChatRenderer implements OutputWriter
      */
     private array $headings = [];
 
+    /**
+     * The addresses of the references after the snippets are expanded; null where the parse resolved them for good, and for a fragment.
+     */
+    private ?ExpandedTree $expanded = null;
+
     private XrefLabels $xrefLabels;
 
     /**
@@ -172,11 +177,12 @@ final class ChatRenderer implements OutputWriter
         $typedDocument = match (true) {
             $document instanceof Document => $document,
             $fragment => Carve::parse(''),
-            default => TypedTree::fromInternal($document, null),
+            default => ExpandedTree::typed($document),
         };
         $document = $document instanceof Document ? TypedSources::internal($document) : $document;
         $this->xrefLabels = $this->xrefCache[$typedDocument] ?? new XrefLabels($typedDocument);
         $this->xrefCache[$typedDocument] = $this->xrefLabels;
+        $this->expanded = $fragment ? null : ExpandedTree::of($typedDocument, $document);
         $this->losses = [];
         $this->footnotes = new Footnotes($this->flavor);
         $this->styleNames = $this->styleData = [];
@@ -202,6 +208,8 @@ final class ChatRenderer implements OutputWriter
             }
             $lines[] = '[' . $number . '] ' . trim($this->children($note));
         }
+        // It holds a copy of the tree.
+        $this->expanded = null;
         if ($lines !== []) {
             $text = rtrim($text) . "\n\n" . implode("\n", $lines);
         }
@@ -551,9 +559,11 @@ final class ChatRenderer implements OutputWriter
      */
     private function linkField(Node $node, string $field): string
     {
+        $address = $this->expanded?->address($node);
+        $fields = $address === null ? $node->f : $address + array_diff_key($node->f, ['href' => true]);
         // A resolved reference carries the title of its definition as `tooltip`.
-        $value = $node->f[$field] ?? ($field === 'title' ? $node->f['tooltip'] ?? null : null);
-        if ($value === null && $this->activeSnippets !== []) {
+        $value = $fields[$field] ?? ($field === 'title' ? $fields['tooltip'] ?? null : null);
+        if ($value === null && $address === null && $this->activeSnippets !== []) {
             $reference = $this->reference($node, $this->scope);
             $value = $reference?->f[match ($field) {
                 'src' => 'href',
