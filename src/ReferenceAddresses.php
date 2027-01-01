@@ -33,7 +33,7 @@ final class ReferenceAddresses
      *
      * @var array<string>
      */
-    private const FIELDS = ['href', 'src', 'tooltip'];
+    public const FIELDS = ['href', 'src', 'tooltip'];
 
     /**
      * The field that leads from a copied reference to its original. The snippet pass copies fields, but no layout.
@@ -41,6 +41,13 @@ final class ReferenceAddresses
      * @var string
      */
     private const ORIGIN = 'chatOrigin';
+
+    /**
+     * The field that makes the snippet pass count the address of a reference. It counts strings, whatever their field.
+     *
+     * @var string
+     */
+    public const WEIGHT = 'chatWeight';
 
     /**
      * The references of the document, each with its place in the copy, a label that equal references of a file share
@@ -71,12 +78,46 @@ final class ReferenceAddresses
      */
     private array $slotted = [];
 
-    private function __construct(private readonly Document $document, private readonly Node $original, Node $tree, bool $showsTree)
+    private ?SnippetCopies $snippets = null;
+
+    /**
+     * Whether a snippet definition holds a reference.
+     */
+    private bool $copiesReferences = false;
+
+    /**
+     * The copy of the document, with its snippets expanded.
+     */
+    private Node $tree;
+
+    private function __construct(private readonly Document $document, private readonly Node $original, bool $showsTree)
     {
+        $this->build($showsTree);
+        // The engine copies a reference without its address, so snippets could repeat a long one without limit.
+        if ($this->snippets !== null && $this->copiesReferences && $this->copiedAddressBytes() > SnippetExpander::budgetOf($original)) {
+            $this->withoutNodes();
+            $this->build($showsTree);
+        }
+    }
+
+    private function build(bool $showsTree): void
+    {
+        $original = $this->original;
+        $tree = $this->tree = Extensions::copy($original);
+        $document = $this->document;
+        $weighs = $this->snippets !== null;
+        $this->references = $this->headings = $this->slotted = [];
+
         $usesSnippet = self::usesSnippet($document, $original);
         $this->collect($original, $tree, '', false, '');
+        if ($weighs) {
+            foreach ($this->references as [$node, $copy]) {
+                $copy->f[self::WEIGHT] = $this->address($node) ?? self::fields($node);
+            }
+            $this->addresses = [];
+        }
         if ($usesSnippet) {
-            SnippetExpander::expand($tree, false, (new EngineOptions())->semanticKeys);
+            $this->snippets = new SnippetCopies($original, $tree);
         }
         if (($usesSnippet || !self::isResolved($original)) && self::holdsOpen($original)) {
             $this->resolve($tree, $showsTree);
@@ -89,7 +130,7 @@ final class ReferenceAddresses
      */
     public static function of(Document $document, Node $original): ?self
     {
-        return self::isSettled($document, $original) || !self::holdsOpen($original) ? null : (new self($document, $original, Extensions::copy($original), false))->withoutNodes();
+        return self::isSettled($document, $original) || !self::holdsOpen($original) ? null : (new self($document, $original, false))->withoutNodes();
     }
 
     /**
@@ -100,11 +141,10 @@ final class ReferenceAddresses
         if (self::isSettled($document, $original)) {
             return $original;
         }
-        $tree = Extensions::copy($original);
-        $addresses = new self($document, $original, $tree, true);
-        $addresses->apply($tree);
+        $addresses = new self($document, $original, true);
+        $addresses->apply($addresses->tree);
 
-        return $tree;
+        return $addresses->tree;
     }
 
     /**
@@ -132,9 +172,45 @@ final class ReferenceAddresses
         return $this->addresses[spl_object_id($reference)] ?? null;
     }
 
+    /**
+     * The snippet copies of a document, or null where no budget refuses a use. They are those of its preview.
+     */
+    public static function snippets(?self $addresses, ?Document $document, Node $original): ?SnippetCopies
+    {
+        if ($addresses !== null || SnippetCopies::fits($original)) {
+            return $addresses?->snippets;
+        }
+
+        return (new self($document ?? self::typed($original), $original, false))->snippets;
+    }
+
+    /**
+     * The bytes of the addresses that the references in the snippet copies show.
+     */
+    private function copiedAddressBytes(): int
+    {
+        $bytes = 0;
+        $pending = [$this->tree];
+        while ($pending !== []) {
+            $node = array_pop($pending);
+            if ($node->kind === NodeType::SnippetDefinition) {
+                continue;
+            }
+            $origin = $node->f[self::ORIGIN] ?? null;
+            if (is_int($origin) && $this->references[$origin][1] !== $node) {
+                $original = $this->references[$origin][0];
+                $bytes += array_sum(array_map(strlen(...), $this->address($original) ?? self::fields($original)));
+            }
+            array_push($pending, ...Walk::allKids($node));
+        }
+
+        return $bytes;
+    }
+
     private function withoutNodes(): self
     {
         $this->references = $this->headings = [];
+        $this->tree = $this->original;
 
         return $this;
     }
@@ -240,6 +316,7 @@ final class ReferenceAddresses
             $copy->f[self::ORIGIN] = count($this->references);
             $label = implode("\0", [$file, $node->type, $node->f['refForm'], $node->f['namespace'] ?? '', $node->f['key'] ?? '']);
             $this->references[] = [$node, $copy, $label, $view];
+            $this->copiesReferences = $this->copiesReferences || $isDefined;
         } elseif ($node->kind === NodeType::Heading && !$isDefined) {
             $this->headings[] = [$node, $copy];
         } elseif ($node->kind === NodeType::IncludeNode && $node->children !== null) {
@@ -384,7 +461,7 @@ final class ReferenceAddresses
             $original = $this->references[$origin][0];
             // The snippet pass drops the address of every reference it copies.
             $address = $this->address($original) ?? self::fields($original);
-            $node->f = $address + array_diff_key($node->f, array_flip([...self::FIELDS, self::ORIGIN]));
+            $node->f = $address + array_diff_key($node->f, array_flip([...self::FIELDS, self::ORIGIN, self::WEIGHT]));
         }
         foreach (Walk::allKids($node) as $kid) {
             $this->apply($kid);

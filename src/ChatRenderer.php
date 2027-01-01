@@ -6,15 +6,14 @@ namespace MarkupCarve\Chat;
 
 use Closure;
 use MarkupCarve\Carve\Ast\Node\Document;
-use MarkupCarve\Carve\Ast\Node\Table;
+use MarkupCarve\Carve\Ast\NodeType;
 use MarkupCarve\Carve\Attrs;
 use MarkupCarve\Carve\Carve;
-use MarkupCarve\Carve\Json\TreeEncoder;
 use MarkupCarve\Carve\Json\TypedSources;
-use MarkupCarve\Carve\Json\TypedTree;
 use MarkupCarve\Carve\Node;
 use MarkupCarve\Carve\Options;
 use MarkupCarve\Carve\Output\OutputWriter;
+use MarkupCarve\Carve\Resolve\TableGrid;
 use MarkupCarve\Carve\Snippet\Expander as SnippetExpander;
 use Normalizer;
 use WeakMap;
@@ -85,7 +84,9 @@ final class ChatRenderer implements OutputWriter
     private array $snippets = [];
 
     /**
-     * @var array<string, true>
+     * The snippets whose copies surround the content being rendered, outermost first, each with the object id of its use.
+     *
+     * @var array<string, int>
      */
     private array $activeSnippets = [];
 
@@ -96,16 +97,17 @@ final class ChatRenderer implements OutputWriter
      */
     private array $scope = [];
 
-    private int $snippetNodes = 0;
+    /**
+     * Null where no budget refuses a snippet use.
+     */
+    private ?SnippetCopies $snippetCopies = null;
+
+    private bool $reportsSnippetBudget = false;
 
     /**
-     * Set while headings are indexed, so their text is read without spending the snippet budgets.
+     * Set while headings are indexed, so their text is read without notes and losses.
      */
     private bool $indexing = false;
-
-    private int $snippetBytes = 0;
-
-    private int $snippetByteBudget = 0;
 
     /**
      * Link reference definitions by include scope and key, for references a snippet copies unresolved.
@@ -183,6 +185,10 @@ final class ChatRenderer implements OutputWriter
         $this->xrefLabels = $this->xrefCache[$typedDocument] ?? new XrefLabels($typedDocument);
         $this->xrefCache[$typedDocument] = $this->xrefLabels;
         $this->addresses = $fragment ? null : ReferenceAddresses::of($typedDocument, $document);
+        $this->snippetCopies = $fragment
+            ? ReferenceAddresses::snippets(null, null, Node::of(NodeType::Document, [$document]))
+            : ReferenceAddresses::snippets($this->addresses, $typedDocument, $document);
+        $this->reportsSnippetBudget = true;
         $this->losses = [];
         $this->footnotes = new Footnotes($this->flavor);
         $this->styleNames = $this->styleData = [];
@@ -193,9 +199,6 @@ final class ChatRenderer implements OutputWriter
         $this->includeSites = [];
         $this->snippets = $this->activeSnippets = $this->references = $this->headings = [];
         $this->scope = [0];
-        $this->snippetNodes = $this->snippetBytes = 0;
-        $sourceBytes = $document->f['srcByteLength'] ?? 0;
-        $this->snippetByteBudget = max(self::SNIPPET_TEXT_BYTES, (is_int($sourceBytes) ? $sourceBytes : 0) * 8);
         DefinitionWalk::walk($document->children ?? [], [0], $this->indexDefinition(...));
         $this->indexPositions($document, $fragment ? null : json_decode(Carve::encodeTree($typedDocument), true), $sourceFile);
         $text = $this->renderNode($document);
@@ -208,7 +211,7 @@ final class ChatRenderer implements OutputWriter
             }
             $lines[] = '[' . $number . '] ' . trim($this->children($note));
         }
-        $this->addresses = null;
+        $this->addresses = $this->snippetCopies = null;
         if ($lines !== []) {
             $text = rtrim($text) . "\n\n" . implode("\n", $lines);
         }
@@ -406,20 +409,6 @@ final class ChatRenderer implements OutputWriter
     }
 
     /**
-     * C2-H-201: the floor of the derived-text budget, as `Expander::budgetOf()` sets it.
-     *
-     * @var int
-     */
-    private const SNIPPET_TEXT_BYTES = 1000000;
-
-    /**
-     * The node fields a copy writes into the message, which the text budget counts.
-     *
-     * @var array<string>
-     */
-    private const WRITTEN_FIELDS = ['value', 'href', 'src', 'title', 'tooltip', 'alt', 'text', 'key', 'raw'];
-
-    /**
      * C2-N-090: the first definition of a name in document order wins, also from an include inside a container.
      *
      * @param \MarkupCarve\Carve\Node $node
@@ -479,13 +468,13 @@ final class ChatRenderer implements OutputWriter
         if ($definition === null || isset($this->activeSnippets[$name]) || count($this->activeSnippets) >= SnippetExpander::DEPTH) {
             return null;
         }
-        [$nodes, $bytes] = $this->measure($definition->children ?? [], $scope);
-        if ($this->snippetNodes + $nodes > SnippetExpander::NODES || $this->snippetBytes + $bytes > $this->snippetByteBudget) {
+        $use = spl_object_id($node);
+        if ($this->snippetCopies?->refuses([...array_values($this->activeSnippets), $use])) {
+            $this->recordRefusedSnippet($node);
+
             return null;
         }
-        $this->snippetNodes += $nodes;
-        $this->snippetBytes += $bytes;
-        $this->activeSnippets[$name] = true;
+        $this->activeSnippets[$name] = $use;
         $outerScope = $this->scope;
         $this->scope = $scope;
         try {
@@ -497,38 +486,14 @@ final class ChatRenderer implements OutputWriter
     }
 
     /**
-     * The node count and the UTF-8 bytes of the written fields below `$nodes`, with the destinations and titles that
-     * their unresolved references take from `$scope`.
-     *
-     * @param array<mixed> $nodes
-     * @param array<int> $scope
-     *
-     * @return array{int, int}
+     * C2-H-201: a budget is reported once, at the first use it refuses, as the HTML does.
      */
-    private function measure(array $nodes, array $scope): array
+    private function recordRefusedSnippet(Node $use): void
     {
-        $count = $bytes = 0;
-        foreach ($nodes as $node) {
-            if (!$node instanceof Node) {
-                continue;
-            }
-            $inner = LeafText::children($node);
-            foreach (['pairs', 'base', 'annotation'] as $slot) {
-                $inner = [...$inner, ...(is_array($node->f[$slot] ?? null) ? $node->f[$slot] : [])];
-            }
-            [$innerCount, $innerBytes] = $this->measure($inner, $scope);
-            $count += 1 + $innerCount;
-            $bytes += $innerBytes;
-            $fields = $this->addressedFields($node);
-            $reference = $this->addresses?->address($node) === null ? $this->reference($node, $scope) : null;
-            foreach (self::WRITTEN_FIELDS as $field) {
-                $own = $fields[$field] ?? null;
-                $taken = $reference?->f[$field] ?? null;
-                $bytes += (is_string($own) ? strlen($own) : 0) + (is_string($taken) ? strlen($taken) : 0);
-            }
+        foreach ($this->reportsSnippetBudget ? $this->snippetCopies?->refusals() ?? [] : [] as $reason => $first) {
+            $this->recordLoss($first ?? $use, Fallback::Carve, $reason);
         }
-
-        return [$count, $bytes];
+        $this->reportsSnippetBudget = false;
     }
 
     /**
@@ -910,15 +875,11 @@ final class ChatRenderer implements OutputWriter
 
     private function table(Node $node): string
     {
-        $table = TypedTree::fromEncoded((new TreeEncoder())->encode($node, null));
-        if (!$table instanceof Table) {
-            return '';
-        }
         $rows = [];
-        foreach (Carve::tableGrid($table) as $row) {
+        foreach (TableGrid::expand($node) as $row) {
             $cells = [];
-            foreach ($row->cells as $cell) {
-                $cells[] = $cell === null ? '' : trim($this->plain(TypedTree::toInternal($cell)));
+            foreach ($row['cells'] as $cell) {
+                $cells[] = $cell === null ? '' : trim($this->plain($cell));
             }
             $rows[] = $cells;
         }

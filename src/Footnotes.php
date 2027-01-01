@@ -31,7 +31,7 @@ final class Footnotes
     /**
      * Each note by its number, with the include scope chain and the active snippets its body renders under.
      *
-     * @var array<int, array{\MarkupCarve\Carve\Node, array<int>, array<string, true>}>
+     * @var array<int, array{\MarkupCarve\Carve\Node, array<int>, array<string, int>}>
      */
     private array $notes = [];
 
@@ -56,7 +56,7 @@ final class Footnotes
     /**
      * @param \MarkupCarve\Carve\Node $node
      * @param array<int> $scope
-     * @param array<string, true> $activeSnippets
+     * @param array<string, int> $activeSnippets
      */
     public function add(Node $node, array $scope, array $activeSnippets = []): int
     {
@@ -69,7 +69,7 @@ final class Footnotes
     /**
      * Each note by its number, also the ones that a note body adds while this runs.
      *
-     * @return \Generator<int, array{\MarkupCarve\Carve\Node, array<int>, array<string, true>}>
+     * @return \Generator<int, array{\MarkupCarve\Carve\Node, array<int>, array<string, int>}>
      */
     public function notes(): Generator
     {
